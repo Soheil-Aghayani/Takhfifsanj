@@ -128,6 +128,22 @@ test('match: cable lengths normalize across units and reject conflicting or mixe
   assert.ok(api.Match.specCompatibility(source, 'کابل تبدیل USB-C به USB-C انکر مدل A8753').missing.includes('length'));
 });
 
+test('match feedback: wrong offer hides only for that product variant and can be restored', () => {
+  const { api } = makeEnv(); api.Store.load();
+  const offer = api.Model.offer({ sourceId: 'basalam', productId: '51697120', seller: 'mi home',
+    sellerUrl: 'https://basalam.com/mihome/product/51697120', price: 7800000, matchTitle: 'کابل انکر A8753 طول 1 متر' });
+  api.App.state.product = { key: 'digikala:19225108', variantId: '92294865', title: 'کابل انکر A8753 طول 1.8 متر', variantTitle: 'مشکی' };
+  api.App.state.freeSearch = false;
+  assert.equal(api.App.setMatchFeedback(offer, 'wrong').verdict, 'wrong');
+  assert.equal(api.App.partitionMatchFeedback([offer]).visible.length, 0);
+  assert.equal(api.App.partitionMatchFeedback([offer]).rejected.length, 1);
+  api.App.state.product.variantId = 'another-variant';
+  assert.equal(api.App.partitionMatchFeedback([offer]).visible.length, 1);
+  api.App.state.product.variantId = '92294865';
+  assert.equal(api.App.setMatchFeedback(offer, null), null);
+  assert.equal(api.App.partitionMatchFeedback([offer]).visible.length, 1);
+});
+
 test('match: code-free title similarity remains below model-backed scores', () => {
   const { api } = makeEnv();
   const result = api.Match.evaluate('کابل شارژ روموس USB-C', 'کابل شارژ روموس USB-C', { strict: true, brandAliases: ['روموس', 'Romoss'] });
@@ -315,19 +331,18 @@ test('SnappShop search rejects a different product sharing generic model B60', a
 });
 
 test('Basalam: detail page rejects the A8753 listing whose description identifies A8752 and a 1m cable', async () => {
-  const { api } = makeEnv();
   const sourceTitle = 'کابل تبدیل USB-C به USB-C انکر مدل Nylon A8753 طول 1.8 متر';
-  const product = api.Model.product({ title: sourceTitle });
   const row = { id: 51697120, name: 'کابل تبدیل USB-C به USB-C انکر مدل Nylon A8753', price: 78000000,
     IsAvailable: true, IsSaleable: true, status: { title: 'در دسترس' }, vendor: { identifier: 'mihome', name: 'mi home' } };
   const html = '<script id="__NEXT_DATA__" type="application/json">' + JSON.stringify({ props: { pageProps: { product: {
     id: 51697120, title: row.name, description: 'کابل تبدیل USB-C به USB-C انکر مدل A8752. طول کابل: 1 متر',
     isSaleable: true, canAddToCart: true, status: { title: 'در دسترس' }, hasSelectableVariation: false, variants: []
   } } } }) + '</script>';
+  const { api } = makeEnv('<html><body></body></html>', undefined, { GM_xmlhttpRequest: o => setTimeout(() => o.onload({ status: 200, responseText: html }), 0) });
+  const product = api.Model.product({ title: sourceTitle });
   const parsed = api.Sources.basalam.parseProductPage(html);
   assert.equal(parsed.id, '51697120'); assert.equal(parsed.saleable, true); assert.ok(parsed.detailText.includes('طول کابل: 1 متر'));
   api.Sources.basalam.search = async () => ({ products: [row] });
-  api.Sources.basalam.productDetails = async () => parsed;
   const result = await api.Sources.basalam.fetch(product, { query: 'Anker A8753' });
   assert.equal(result.offers.length, 0); assert.equal(result.rejected, 1);
 });
