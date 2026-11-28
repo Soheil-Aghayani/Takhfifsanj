@@ -102,6 +102,18 @@ const Match = (() => {
     if (lengths.size) out.length = lengths;
     return out;
   }
+  function specCompatibility(src, cand) {
+    const expected = specs(src), found = specs(cand), missing = [], conflicts = [];
+    for (const [unit, values] of Object.entries(expected)) {
+      if (!found[unit]) { missing.push(unit); continue; }
+      const actual = found[unit];
+      const conflict = unit === 'length' && values.size === 1
+        ? [...actual].some(value => !values.has(value))
+        : ![...values].some(value => actual.has(value));
+      if (conflict) conflicts.push(unit);
+    }
+    return { ok: conflicts.length === 0, missing, conflicts, expected, found };
+  }
   function evaluate(src, cand, { strict = false, brandAliases = [] } = {}) {
     const reasons = [], flags = [];
     const base = baseline(src, cand);
@@ -111,7 +123,7 @@ const Match = (() => {
     const precision = ct.length ? ct.filter(t => sourceSet.has(t) || (t.length >= 4 && sourceCompact.includes(t))).length / ct.length : 0;
     const titleFit = cov + precision ? 2 * cov * precision / (cov + precision) : 0;
     const { codes, found, missing } = modelCodeMatch(src, cand);
-    const a = specs(src), b = specs(cand);
+    const specCheck = specCompatibility(src, cand);
     const typeConflict = productTypeMismatch(src, cand, strict);
     if (typeConflict) return typeConflict;
     const brandConflict = brandMismatch(brandAliases, cand, strict);
@@ -119,8 +131,9 @@ const Match = (() => {
     const mismatch = () => {
       if (codes.length && (strict ? missing.length > 0 : found.length === 0))
         return { ok: false, score: 0, level: 'low', reasons: ['کد مدل مبدا (' + (strict ? missing : codes).join('، ') + ') در نتیجه نیست'], flags: ['model-mismatch'] };
-      for (const u of Object.keys(a)) if (b[u] && ![...a[u]].some(v => b[u].has(v)))
-        return { ok: false, score: 0, level: 'low', reasons: ['مشخصه ' + (SPEC_LABELS[u] || u) + ' متفاوت است'], flags: ['spec-mismatch'] };
+      const mismatchedSpec = specCheck.conflicts[0];
+      if (mismatchedSpec)
+        return { ok: false, score: 0, level: 'low', reasons: ['مشخصه ' + (SPEC_LABELS[mismatchedSpec] || mismatchedSpec) + ' متفاوت است'], flags: ['spec-mismatch'] };
       return null;
     };
     const conflict = mismatch();
@@ -146,5 +159,5 @@ const Match = (() => {
     if (level === 'low') flags.push('suspicious');
     return { ok: true, score: +score.toFixed(2), level, reasons, flags };
   }
-  return { baseline, modelCodes, modelCodeMatch, specs, brandFamilies, productTypes, evaluate };
+  return { baseline, modelCodes, modelCodeMatch, specs, specCompatibility, brandFamilies, productTypes, evaluate };
 })();

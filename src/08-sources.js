@@ -237,7 +237,7 @@ const Sources = (() => {
           const candidate = { r, ev: freeSearch ? freeSearchMatch(query, title) : torob.evalCand(prod, r), searchId: res.searchId, q: item.q, queryIndex: item.index };
           if (!candidate.ev.ok || candidate.ev.level === 'low') {
             rejected.add(r.random_key);
-            if (!freeSearch && candidate.ev.flags.some(flag => ['model-mismatch', 'spec-mismatch', 'brand-mismatch', 'category-mismatch', 'category-unverified', 'low-context', 'low-coverage'].includes(flag)) && nearMiss.size < 8 && !nearMiss.has(r.random_key)) nearMiss.set(r.random_key, { title, reason: candidate.ev.reasons[0] });
+            if (!freeSearch && candidate.ev.flags.some(flag => ['model-mismatch', 'spec-mismatch', 'spec-unverified', 'brand-mismatch', 'category-mismatch', 'category-unverified', 'low-context', 'low-coverage'].includes(flag)) && nearMiss.size < 8 && !nearMiss.has(r.random_key)) nearMiss.set(r.random_key, { title, reason: candidate.ev.reasons[0] });
             continue;
           }
           const current = byKey.get(r.random_key);
@@ -406,7 +406,8 @@ const Sources = (() => {
   function mapMarketOffer(prod, row, { sourceId, title, price, seller, sellerUrl, allowedHosts, priceFactor = 1, dataSource, exclude, freeSearch = false, query = '', dedupeSellerKey = '' } = {}) {
     const name = String(title || '').trim(), url = safeMarketplaceUrl(sellerUrl, allowedHosts);
     if (!name || !url || (exclude && exclude(row, url))) return null;
-    const amount = parsePrice(price) * priceFactor, ev = freeSearch ? freeSearchMatch(query, name) : strictMatch(prod, name);
+    const amount = parsePrice(price) * priceFactor;
+    const ev = freeSearch ? freeSearchMatch(query, name) : strictMatch(prod, name);
     if (!(amount > 0) || !ev.ok || (!freeSearch && ev.score < 0.65)) return null;
     const storeName = String(seller || '').trim();
     const sellerKey = dedupeSellerKey || Extract.matchKnownSite(url) || Extract.matchKnownSite(storeName);
@@ -469,6 +470,35 @@ const Sources = (() => {
     const id = String(row?.id || '');
     return id === '25406964' || isExcludedTorobSellerPage(url);
   }
+  function parseBasalamProductPage(html) {
+    const script = String(html || '').match(/<script\b[^>]*\bid=["']__NEXT_DATA__["'][^>]*>([\s\S]*?)<\/script>/i);
+    if (!script) return null;
+    let payload;
+    try { payload = JSON.parse(script[1]); } catch { return null; }
+    const product = payload?.props?.pageProps?.product;
+    if (!product || product.id == null) return null;
+    const attributes = (Array.isArray(product.attributeGroups) ? product.attributeGroups : [])
+      .flatMap(group => Array.isArray(group?.attributes) ? group.attributes : [])
+      .map(item => [item?.title, item?.value, item?.unit].filter(Boolean).join(' '));
+    for (const item of Array.isArray(product.attributes) ? product.attributes : [])
+      attributes.push([item?.key, item?.value].filter(Boolean).join(' '));
+    const status = String(product.status?.title || '').trim();
+    const saleable = product.isSaleable === false || product.isAvailable === false || product.canAddToCart === false || status === 'ناموجود' ? false
+      : product.isSaleable === true || product.isAvailable === true || product.canAddToCart === true || status === 'در دسترس' ? true : null;
+    return {
+      id: String(product.id), title: String(product.title || ''), description: String(product.description || ''),
+      detailText: [product.title, product.description, product.summary, ...attributes].filter(Boolean).join(' '),
+      saleable, hasVariants: product.hasSelectableVariation === true || (Array.isArray(product.variants) && product.variants.length > 1)
+    };
+  }
+  function basalamDescriptionModelConflict(product, description) {
+    const sourceCodes = Match.modelCodes(product?.title || '');
+    if (!sourceCodes.length) return false;
+    const intro = String(description || '').split(/[\r\n.!؟]/u, 1)[0];
+    const model = /(?:مدل|model)\s*[:#-]?\s*([a-z0-9][a-z0-9./_-]{1,})/i.exec(intro);
+    const detailCodes = model ? Match.modelCodes(model[1]) : [];
+    return detailCodes.length > 0 && Match.modelCodeMatch(sourceCodes.join(' '), detailCodes.join(' ')).missing.length > 0;
+  }
   const emalls = {
     id: 'emalls', label: 'ایمالز', icon: 'emalls', kind: 'offers', implemented: true, hosts: ['emalls.ir'],
     note: 'جست‌وجوی زندهٔ ایمالز؛ تطبیق برند و مدل پیش از نمایش قیمت',
@@ -519,8 +549,22 @@ const Sources = (() => {
       const url = new URL(BASALAM_API); url.search = new URLSearchParams({ q, sort: 'rank', from: '0', size: '30' }).toString();
       return Net.json(url.href, { referer: 'https://basalam.com/', timeout: 18000, anonymous: true });
     },
+    parseProductPage: parseBasalamProductPage,
+    async productDetails(row) {
+      const slug = String(row?.vendor?.identifier || '').trim(), id = String(row?.id || '').trim();
+      if (!slug || !id) throw new Error('شناسهٔ کالا یا غرفهٔ باسلام در نتیجه نیست');
+      const url = 'https://basalam.com/' + encodeURIComponent(slug) + '/product/' + encodeURIComponent(id);
+      const html = await Net.request(url, { accept: 'text/html,application/xhtml+xml', referer: 'https://basalam.com/', timeout: 12000, anonymous: true });
+      const details = parseBasalamProductPage(html);
+      if (!details || details.id !== id) throw new Error('مشخصات عمومی محصول باسلام خوانده نشد');
+      return details;
+    },
     async fetch(prod, { query, freeSearch = false } = {}) {
-      const tried = [], offers = [], nearMiss = []; let rejected = 0;
+      const tried = [], offers = [], nearMiss = [], detailQueue = [], queuedIds = new Set(); let rejected = 0;
+      const rejectCandidate = (title, reason) => {
+        rejected++;
+        if (!freeSearch && title && nearMiss.length < 3) nearMiss.push({ title, reason });
+      };
       for (const q of searchTerms(prod, query)) {
         tried.push(q);
         const result = await basalam.search(q), rows = Array.isArray(result?.products) ? result.products : [];
@@ -529,9 +573,41 @@ const Sources = (() => {
           const url = slug && id ? `https://basalam.com/${encodeURIComponent(slug)}/product/${encodeURIComponent(id)}` : '';
           const offer = mapMarketOffer(prod, row, { sourceId: 'basalam', title: row?.name, price: row?.price, priceFactor: 0.1,
             seller: row?.vendor?.name, sellerUrl: url, allowedHosts: ['basalam.com'], dataSource: 'basalam:guest-product-search', exclude: excludedBasalamProduct, freeSearch, query });
-          if (offer && row?.IsSaleable !== false && row?.status?.title !== 'ناموجود') offers.push(offer);
-          else { rejected++; if (!freeSearch && row?.name && nearMiss.length < 3) nearMiss.push({ title: row.name, reason: marketMatchReason(prod, row.name) }); }
+          if (!offer) { rejectCandidate(row?.name, marketMatchReason(prod, row?.name || '')); continue; }
+          if (row?.IsSaleable === false || row?.IsAvailable === false || row?.canAddToCart === false || row?.status?.title === 'ناموجود') {
+            rejectCandidate(row?.name, 'محصول در باسلام ناموجود است'); continue;
+          }
+          const sourceSpecs = Match.specs(prod.title || ''), titleSpecs = Match.specs(row?.name || '');
+          const needsDetails = Object.keys(sourceSpecs).some(unit => !titleSpecs[unit]);
+          if (!freeSearch && needsDetails) {
+            const key = id || url || String(row?.name || '');
+            if (!queuedIds.has(key)) { queuedIds.add(key); detailQueue.push({ row, offer }); }
+            continue;
+          }
+          offers.push(offer);
         }
+      }
+      const maxDetailChecks = 3;
+      for (const candidate of detailQueue.slice(maxDetailChecks)) rejectCandidate(candidate.offer.matchTitle, 'برای جلوگیری از درخواست زیاد، جزئیات این مورد بررسی نشد');
+      const verified = await Promise.all(detailQueue.slice(0, maxDetailChecks).map(async candidate => {
+        const title = candidate.offer.matchTitle;
+        let details;
+        try { details = await basalam.productDetails(candidate.row); }
+        catch (error) { return { candidate, reason: 'جزئیات محصول دریافت نشد: ' + String(error?.message || error) }; }
+        if (details.saleable !== true) return { candidate, reason: 'محصول در صفحهٔ باسلام ناموجود است یا وضعیت فروش روشن نیست' };
+        if (details.hasVariants) return { candidate, reason: 'گونهٔ انتخاب‌شدهٔ محصول باسلام مشخص نیست' };
+        const detailTitleMatch = strictMatch(prod, details.title);
+        if (!detailTitleMatch.ok) return { candidate, reason: detailTitleMatch.reasons[0] || 'عنوان صفحهٔ جزئیات باسلام با محصول تطبیق ندارد' };
+        if (basalamDescriptionModelConflict(prod, details.description)) return { candidate, reason: 'کد مدل در توضیحات باسلام با محصول صفحه متفاوت است' };
+        const specCheck = Match.specCompatibility(prod.title || '', details.detailText || '');
+        if (specCheck.missing.length) return { candidate, reason: 'مشخصهٔ صریح محصول در جزئیات باسلام پیدا نشد' };
+        if (!specCheck.ok) return { candidate, reason: 'مشخصهٔ محصول در جزئیات باسلام متفاوت است' };
+        return { candidate, offer: Model.offer({ ...candidate.offer, matchConfidence: detailTitleMatch.score, matchLevel: detailTitleMatch.level,
+          flags: detailTitleMatch.flags, dataSource: 'basalam:guest-product-search+product-page' }) };
+      }));
+      for (const result of verified) {
+        if (result.offer) offers.push(result.offer);
+        else rejectCandidate(result.candidate.offer.matchTitle, result.reason);
       }
       return marketResult(offers, tried, rejected, freeSearch ? [] : nearMiss, freeSearch && !offers.length ? `در باسلام نتیجه‌ای برای «${query}» پیدا نشد` : '');
     }

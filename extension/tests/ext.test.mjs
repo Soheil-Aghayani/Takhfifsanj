@@ -76,13 +76,13 @@ test('CreditGuard: passes with the shipped credits, fails if the string is alter
   w.close();
 });
 
-test('manifests: valid JSON, matching version/name, host_permissions limited to the 2 real APIs, no "<all_urls>" in host_permissions', () => {
+test('manifests: valid JSON, matching version/name, source host permissions are allow-listed, no "<all_urls>"', () => {
   const packageVersion = JSON.parse(read('../package.json')).version;
   for (const f of ['manifest.chrome.json', 'manifest.firefox.json']) {
     const m = JSON.parse(read(f)); assert.equal(m.manifest_version, 3); assert.equal(m.name, 'تخفیف‌سنج');
     assert.ok(/^\d+\.\d+\.\d+$/.test(m.version));
     assert.equal(m.version, packageVersion);
-    assert.deepEqual(m.host_permissions.sort(), ['https://api.digikala.com/*', 'https://api.torob.com/*', 'https://torob.com/*', 'https://www.digikala.com/*', 'https://emalls.ir/*', 'https://services.basalam.com/*', 'https://apix.snappshop.ir/*'].sort());
+    assert.deepEqual(m.host_permissions.sort(), ['https://api.digikala.com/*', 'https://api.torob.com/*', 'https://torob.com/*', 'https://www.digikala.com/*', 'https://emalls.ir/*', 'https://services.basalam.com/*', 'https://basalam.com/*', 'https://apix.snappshop.ir/*'].sort());
     assert.ok(!m.host_permissions.includes('<all_urls>') && !m.host_permissions.includes('*://*/*'));
     assert.ok(m.permissions.includes('storage') && m.permissions.includes('alarms') && m.permissions.includes('notifications'));
   }

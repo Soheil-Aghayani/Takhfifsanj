@@ -119,6 +119,15 @@ test('match: spec mismatch (capacity) rejected, model w/o code flagged', () => {
   const nc = api.Match.evaluate('شیر کم چرب میهن یک لیتری', 'شیر کم چرب میهن یک لیتری'); assert.ok(nc.flags.includes('no-model-code')); assert.ok(nc.score <= 0.85);
 });
 
+test('match: cable lengths normalize across units and reject conflicting or mixed length evidence', () => {
+  const { api } = makeEnv();
+  const source = 'کابل تبدیل USB-C به USB-C انکر مدل Nylon A8753 طول 1.8 متر';
+  assert.equal(api.Match.evaluate(source, 'کابل تبدیل USB-C به USB-C انکر مدل A8753 طول 180 سانتی‌متر', { strict: true }).ok, true);
+  assert.equal(api.Match.evaluate(source, 'کابل تبدیل USB-C به USB-C انکر مدل A8753 طول 1 متر', { strict: true }).ok, false);
+  assert.equal(api.Match.evaluate(source, source + ' مشخصات فنی: طول کابل 1 متر', { strict: true }).ok, false);
+  assert.ok(api.Match.specCompatibility(source, 'کابل تبدیل USB-C به USB-C انکر مدل A8753').missing.includes('length'));
+});
+
 test('match: code-free title similarity remains below model-backed scores', () => {
   const { api } = makeEnv();
   const result = api.Match.evaluate('کابل شارژ روموس USB-C', 'کابل شارژ روموس USB-C', { strict: true, brandAliases: ['روموس', 'Romoss'] });
@@ -305,6 +314,41 @@ test('SnappShop search rejects a different product sharing generic model B60', a
   assert.ok(result.rejected >= 1);
 });
 
+test('Basalam: detail page rejects the A8753 listing whose description identifies A8752 and a 1m cable', async () => {
+  const { api } = makeEnv();
+  const sourceTitle = 'کابل تبدیل USB-C به USB-C انکر مدل Nylon A8753 طول 1.8 متر';
+  const product = api.Model.product({ title: sourceTitle });
+  const row = { id: 51697120, name: 'کابل تبدیل USB-C به USB-C انکر مدل Nylon A8753', price: 78000000,
+    IsAvailable: true, IsSaleable: true, status: { title: 'در دسترس' }, vendor: { identifier: 'mihome', name: 'mi home' } };
+  const html = '<script id="__NEXT_DATA__" type="application/json">' + JSON.stringify({ props: { pageProps: { product: {
+    id: 51697120, title: row.name, description: 'کابل تبدیل USB-C به USB-C انکر مدل A8752. طول کابل: 1 متر',
+    isSaleable: true, canAddToCart: true, status: { title: 'در دسترس' }, hasSelectableVariation: false, variants: []
+  } } } }) + '</script>';
+  const parsed = api.Sources.basalam.parseProductPage(html);
+  assert.equal(parsed.id, '51697120'); assert.equal(parsed.saleable, true); assert.ok(parsed.detailText.includes('طول کابل: 1 متر'));
+  api.Sources.basalam.search = async () => ({ products: [row] });
+  api.Sources.basalam.productDetails = async () => parsed;
+  const result = await api.Sources.basalam.fetch(product, { query: 'Anker A8753' });
+  assert.equal(result.offers.length, 0); assert.equal(result.rejected, 1);
+});
+
+test('Basalam: vague result is accepted only after its live detail page confirms the exact length', async () => {
+  const { api } = makeEnv();
+  const sourceTitle = 'کابل تبدیل USB-C به USB-C انکر مدل Nylon A8753 طول 1.8 متر';
+  const product = api.Model.product({ title: sourceTitle });
+  const row = { id: 51697121, name: 'کابل تبدیل USB-C به USB-C انکر مدل Nylon A8753', price: 78000000,
+    IsAvailable: true, IsSaleable: true, status: { title: 'در دسترس' }, vendor: { identifier: 'mihome', name: 'mi home' } };
+  const html = '<script id="__NEXT_DATA__" type="application/json">' + JSON.stringify({ props: { pageProps: { product: {
+    id: 51697121, title: row.name, description: 'کابل تبدیل USB-C به USB-C انکر مدل A8753 با طول 180 سانتی‌متر',
+    isSaleable: true, canAddToCart: true, status: { title: 'در دسترس' }, hasSelectableVariation: false, variants: []
+  } } } }) + '</script>';
+  api.Sources.basalam.search = async () => ({ products: [row] });
+  api.Sources.basalam.productDetails = async () => api.Sources.basalam.parseProductPage(html);
+  const result = await api.Sources.basalam.fetch(product, { query: 'Anker A8753' });
+  assert.equal(result.offers.length, 1); assert.equal(result.offers[0].matchTitle, row.name);
+  assert.equal(result.offers[0].dataSource, 'basalam:guest-product-search+product-page');
+});
+
 test('torob: keeps the user-provided product redirect and still excludes the named Basalam page', async () => {
   const productRedirect = 'https://api.torob.com/v4/product-page/redirect/?uid=4688671&prk=2db1d0a1-c8f0-455b-82fc-9d64497dfed4';
   const sellers = { results: [
@@ -321,12 +365,13 @@ test('torob: keeps the user-provided product redirect and still excludes the nam
 test('Emalls: a failed first search does not block the next query; Persian price and reversed shop URL parse correctly', async () => {
   const title = 'کابل Type-C به Type-C روموس 100 وات 1.2 متر مدل ROMOSS CB3241';
   const buyLink = 'https://click.emalls.ir/offer/3241'.split('').reverse().join('');
+  const html = `<div id="mainlist"><div class="item product-block"><h2 class="prd-name">${title}</h2><div class="prd-price">۱,۲۰۰,۰۰۰ تومان</div><a class="btn-buyshop" data-esrever="${buyLink}">خرید از فروشگاه نمونه</a></div></div>`;
   let calls = 0;
   const gm = o => {
-    if (!o.url.includes('/swservice/site_search')) return setTimeout(() => o.onload({ status: 404, responseText: '' }), 0);
+    if (!o.url.includes('skey')) return setTimeout(() => o.onload({ status: 404, responseText: '' }), 0);
     calls++;
     if (calls === 1) return setTimeout(() => o.onload({ status: 502, responseText: 'temporary error' }), 0);
-    setTimeout(() => o.onload({ status: 200, responseText: JSON.stringify({ lstsearchresualt: [{ title, price: '۱,۲۰۰,۰۰۰', buyTitle: 'خرید از فروشگاه نمونه', buyLink }] }) }), 0);
+    setTimeout(() => o.onload({ status: 200, responseText: html }), 0);
   };
   const { api } = makeEnv(BUYBOX, undefined, { GM_xmlhttpRequest: gm }); api.Store.load();
   const result = await api.Sources.emalls.fetch({ id: 'cb3241', title, altTitles: [], brandAliases: ['Romoss'] });
