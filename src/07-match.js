@@ -27,6 +27,23 @@ const Match = (() => {
     return { codes, found, missing: codes.filter(code => !found.includes(code)) };
   }
   const UNITS = [['channel', /channel|ch|کاناله/], ['gb', /گیگابایت|گیگ|gb/], ['tb', /ترابایت|tb/], ['ml', /میلی ?لیتر|ml/], ['l', /لیتر/], ['kg', /کیلوگرم|کیلو|kg/], ['g', /گرم|gr|(?<![a-z])g(?![a-z])/], ['mah', /mah|میلی ?آمپر/], ['w', /وات|(?<![a-z])w(?![a-z])/], ['inch', /اینچ|inch/], ['cm', /سانتی ?متر|cm/], ['mm', /میلی ?متر|mm/]];
+  function lengthValues(raw) {
+    const text = U.digits(String(raw || '')).replace(/[\u200c\u200e\u200f]/g, ' ');
+    const re = /(\d+(?:[.,٫٬]\d+)?)\s*(میلی\s*متر|سانتی\s*متر|millimeters?|millimetres?|centimeters?|centimetres?|meters?|metres?|mm|cm|m|متر)(?![a-z])/gi;
+    const values = new Set(); let match;
+    while ((match = re.exec(text))) {
+      let number = match[1].replace(/٬/g, '');
+      if (number.includes(',')) number = /,\d{3}$/.test(number) ? number.replace(/,/g, '') : number.replace(',', '.');
+      number = number.replace(/٫/g, '.');
+      const amount = Number(number), unit = match[2].toLowerCase().replace(/\s+/g, '');
+      if (!Number.isFinite(amount) || amount <= 0) continue;
+      const factor = /^(?:میلیمتر|mm|millimeters?|millimetres?)$/.test(unit) ? 1
+        : /^(?:سانتیمتر|cm|centimeters?|centimetres?)$/.test(unit) ? 10 : 1000;
+      values.add(Math.round(amount * factor * 1000) / 1000);
+    }
+    return values;
+  }
+  const SPEC_LABELS = { length: 'طول' };
   const BRAND_FAMILIES = [
     ['romoss', ['romoss', 'روموس', 'رومس']], ['baseus', ['baseus', 'باسئوس', 'بیسوس']],
     ['sadoer', ['sadoer', 'سادور', 'سادوئر']],
@@ -81,6 +98,8 @@ const Match = (() => {
     }
     const spf = /\bspf\s*(\d+(?:\.\d+)?)/gi; let match;
     while ((match = spf.exec(t))) (out.spf ||= new Set()).add(Number(match[1]));
+    const lengths = lengthValues(raw);
+    if (lengths.size) out.length = lengths;
     return out;
   }
   function evaluate(src, cand, { strict = false, brandAliases = [] } = {}) {
@@ -101,7 +120,7 @@ const Match = (() => {
       if (codes.length && (strict ? missing.length > 0 : found.length === 0))
         return { ok: false, score: 0, level: 'low', reasons: ['کد مدل مبدا (' + (strict ? missing : codes).join('، ') + ') در نتیجه نیست'], flags: ['model-mismatch'] };
       for (const u of Object.keys(a)) if (b[u] && ![...a[u]].some(v => b[u].has(v)))
-        return { ok: false, score: 0, level: 'low', reasons: ['مشخصه ' + u + ' متفاوت است'], flags: ['spec-mismatch'] };
+        return { ok: false, score: 0, level: 'low', reasons: ['مشخصه ' + (SPEC_LABELS[u] || u) + ' متفاوت است'], flags: ['spec-mismatch'] };
       return null;
     };
     const conflict = mismatch();
