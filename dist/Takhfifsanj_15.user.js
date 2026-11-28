@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         تخفیف‌سنج
 // @namespace    ghafel-com-pro
-// @version      15.2.49
+// @version      15.2.50
 // @description  مقایسهٔ قیمت فروشندگان، تاریخچهٔ قیمت دیجی‌کالا، بازرس تخفیف، واچ‌لیست و هشدار قیمت
 // @author       GHAFEL_com (Original Creator)
 // @contributor  RealMahdi_a (Upgrade & Development)
@@ -22,7 +22,7 @@
 // @noframes
 // @run-at       document-idle
 // ==/UserScript==
-/* تخفیف‌سنج 15.2.49 — Original Creator: GHAFEL_com (https://t.me/GHAFEL_com) · Upgrade & Development: RealMahdi_a (https://t.me/RealMahdi_a) · Website: https://aqilistudio.ir/
+/* تخفیف‌سنج 15.2.50 — Original Creator: GHAFEL_com (https://t.me/GHAFEL_com) · Upgrade & Development: RealMahdi_a (https://t.me/RealMahdi_a) · Website: https://aqilistudio.ir/
    Built from readable modules in /src. The 8.7 engine logic is preserved in src/06-extract.js (extraction),
    src/07-match.js (baseline rule) and src/08-sources.js (Torob flow). */
 (function () {
@@ -130,7 +130,7 @@ const Store = (() => {
   const KEY = 'ghafel13:db';
   const HISTORY_COOLDOWN_KEY = 'ghafel13:history-cooldown';
   const DEFAULT = () => ({
-    v: 2,
+    v: 2, matchFeedback: [],
     settings: {
       theme: 'dark', productPageOnly: true,
       sources: { torob: true, emalls: true, basalam: true, snappshop: true },
@@ -172,6 +172,7 @@ const Store = (() => {
     }
     if (!db.products || typeof db.products !== 'object' || Array.isArray(db.products)) db.products = {};
     if (!db.collections || typeof db.collections !== 'object' || Array.isArray(db.collections)) db.collections = {};
+    if (!Array.isArray(db.matchFeedback)) db.matchFeedback = [];
     for (const product of Object.values(db.products)) if (product && typeof product === 'object' && !('collectionId' in product)) product.collectionId = '';
     return db;
   }
@@ -206,8 +207,32 @@ const Store = (() => {
     if (p.local.length > MAX_LOCAL) p.local.splice(0, p.local.length - MAX_LOCAL);
     return true;
   }
+  function matchFeedbackFor(productKey, offer) {
+    const candidateKey = Model.matchFeedbackKey(offer).slice(0, 600);
+    return get().matchFeedback.find(item => item.productKey === String(productKey || '') && item.candidateKey === candidateKey) || null;
+  }
+  function setMatchFeedback(productKey, productTitle, offer, verdict) {
+    if (!productKey || !offer) return null;
+    productKey = String(productKey);
+    const candidateKey = Model.matchFeedbackKey(offer).slice(0, 600), records = get().matchFeedback;
+    const kept = records.filter(item => item.productKey !== productKey || item.candidateKey !== candidateKey);
+    if (verdict !== 'correct' && verdict !== 'wrong') {
+      db.matchFeedback = kept; save(); return null;
+    }
+    const entry = {
+      productKey, productTitle: String(productTitle || '').slice(0, 300),
+      sourceId: String(offer.sourceId || '').slice(0, 40), candidateKey,
+      candidateTitle: String(offer.matchTitle || offer.seller || '').slice(0, 300),
+      seller: String(offer.seller || '').slice(0, 120), verdict, updatedAt: Date.now()
+    };
+    kept.push(entry);
+    db.matchFeedback = kept.slice(-500);
+    save();
+    return entry;
+  }
+  function clearMatchFeedback() { db.matchFeedback = []; save(); }
   function reset() { db = DEFAULT(); save(); }
-  return { load, get, save, touchProduct, recordLocal, getHistoryCooldown, setHistoryCooldown, reset, DEFAULT, KEY };
+  return { load, get, save, touchProduct, recordLocal, matchFeedbackFor, setMatchFeedback, clearMatchFeedback, getHistoryCooldown, setHistoryCooldown, reset, DEFAULT, KEY };
 })();
 
 
@@ -307,6 +332,12 @@ const Model = (() => {
     .filter(item => typeof item === 'string')
     .map(item => item.trim())
     .filter(Boolean))];
+  function matchFeedbackKey(offer) {
+    const sourceId = String(offer?.sourceId || '').trim().toLowerCase();
+    const title = U.compact(offer?.matchTitle || '');
+    if (title) return sourceId + '|title|' + title;
+    return sourceId + '|product|' + String(offer?.productId || '').trim() + '|seller|' + U.compact(offer?.seller || '');
+  }
   // One seller price from any source.
   function offer(o) {
     return {
@@ -333,7 +364,7 @@ const Model = (() => {
     return { t: o.t, day: o.day || '', price: o.price, rrp: o.rrp ?? null, seller: o.seller || '', warranty: o.warranty || '',
       marketable: o.marketable !== false, source: o.source, kind: o.kind || 'selling_price', currency: 'IRT' };
   }
-  return { product, offer, point };
+  return { product, offer, point, matchFeedbackKey };
 })();
 
 
@@ -1704,6 +1735,30 @@ const App = (() => {
     p.price = n; p.priceSource = 'دستی'; p.priceTs = Date.now();
     const rec = Store.touchProduct(p.key); Store.recordLocal(rec, n, 'manual', Date.now(), p.variantId); Store.save(); emit();
   }
+  function feedbackProductKey(product) {
+    return String(product?.key || '') + '|variant|' + String(product?.variantId || '');
+  }
+  function matchFeedback(offer) {
+    if (!state.product || state.freeSearch || !offer) return null;
+    return Store.matchFeedbackFor(feedbackProductKey(state.product), offer);
+  }
+  function partitionMatchFeedback(offers) {
+    const visible = [], rejected = [];
+    for (const offer of offers || []) {
+      if (matchFeedback(offer)?.verdict === 'wrong') rejected.push(offer);
+      else visible.push(offer);
+    }
+    return { visible, rejected };
+  }
+  function setMatchFeedback(offer, verdict) {
+    const product = state.product;
+    if (!product || state.freeSearch || !offer || (verdict !== null && verdict !== 'correct' && verdict !== 'wrong')) return null;
+    const title = [product.title, product.variantTitle].filter(Boolean).join(' ');
+    const saved = Store.setMatchFeedback(feedbackProductKey(product), title, offer, verdict);
+    Log.info('match', verdict === 'wrong' ? 'پیشنهاد به‌عنوان محصول اشتباه ثبت شد (محلی)' : verdict === 'correct' ? 'تطبیق درست ثبت شد (محلی)' : 'بازخورد تطبیق بازگردانی شد (محلی)');
+    emit();
+    return saved;
+  }
 
   const selectedVariant = () => state.chart && state.chart.variants[state.variantIdx] || null;
   function historyPoints() { const v = selectedVariant(); return v ? v.points : []; }
@@ -1741,9 +1796,9 @@ const App = (() => {
   function advice() {
     const p = state.product || {}; const pts = combinedHistoryPoints();
     const hostKey = Extract.matchKnownSite(p.host || '') || '';
-    return Analysis.advise({ current: p.price, offers: state.offers, hostKey, st: Analysis.stats(pts), insp: pts.length ? inspector() : null });
+    return Analysis.advise({ current: p.price, offers: partitionMatchFeedback(state.offers).visible, hostKey, st: Analysis.stats(pts), insp: pts.length ? inspector() : null });
   }
-  return { state, on, emit, pickCandidate, settings, refreshProduct, loadHistory, runCompare, setManualPrice, selectedVariant, historyPoints, localHistoryPoints, combinedHistoryPoints, inspector, advice };
+  return { state, on, emit, pickCandidate, settings, refreshProduct, loadHistory, runCompare, setManualPrice, matchFeedback, setMatchFeedback, partitionMatchFeedback, selectedVariant, historyPoints, localHistoryPoints, combinedHistoryPoints, inspector, advice };
 })();
 
 
@@ -1803,7 +1858,7 @@ const Exporter = (() => {
     for (const x of (p?.local || [])) rows.push([key, p?.title || '', new Date(x.t).toISOString(), x.p, 'local', x.src || 'local']);
     return rows.map(r => r.map(q).join(',')).join('\n');
   }
-  const jsonAll = extra => JSON.stringify({ app: 'تخفیف‌سنج 15.2.37', exportedAt: new Date().toISOString(), db: Store.get(), ...extra }, null, 2);
+  const jsonAll = extra => JSON.stringify({ app: 'تخفیف‌سنج 15.2.50', exportedAt: new Date().toISOString(), db: Store.get(), ...extra }, null, 2);
   function parseCsv(text) {
     const out = []; const lines = String(text || '').replace(/^\uFEFF/, '').split(/\r?\n/).filter(Boolean); if (!lines.length) return out;
     const head = lines[0].toLowerCase().split(',').map(s => s.trim().replace(/"/g, ''));
@@ -2104,6 +2159,21 @@ details.card summary{cursor:pointer;list-style:none}details.card summary::-webki
 .offer-link .icon{width:16px;height:16px}.offer-price{flex:0 0 auto;text-align:left;font-size:15px;font-weight:800;white-space:nowrap}
 .offer-source{display:inline-flex;align-items:center;gap:5px;color:var(--mut);font-size:10px}.offer-source .brand-logo{width:15px;height:15px}
 .offer-source-score .match-score{font-size:10px}
+.offer-feedback{display:flex;align-items:center;gap:5px;margin-top:2px;padding-top:6px;border-top:1px solid var(--line)}
+.offer-seller-group>.offer-feedback{flex-basis:100%}
+.offer-feedback-label{flex:1 1 auto;min-width:0;color:var(--mut);font-size:10px}
+.offer-feedback button{all:unset;box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;width:28px;height:26px;border:1px solid var(--line);border-radius:8px;color:var(--mut);cursor:pointer}
+.offer-feedback button:hover{background:var(--card);color:var(--ink)}
+.offer-feedback button[aria-pressed="true"].feedback-correct{border-color:var(--good);color:var(--good);background:var(--good-soft)}
+.offer-feedback button[aria-pressed="true"].feedback-wrong{border-color:var(--bad);color:var(--bad);background:color-mix(in srgb,var(--bad) 10%,transparent)}
+.user-rejected-offers{display:grid;gap:8px}
+.user-rejected-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 0;border-top:1px solid var(--line)}
+.user-rejected-copy{display:grid;gap:3px;min-width:0;overflow-wrap:anywhere}
+.user-rejected-copy b{font-size:11px}
+.user-rejected-copy small{color:var(--mut);font-size:10px}
+.match-feedback-settings{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.match-feedback-copy{display:grid;gap:4px;min-width:0}
+.match-feedback-copy small{color:var(--mut);font-size:10px;line-height:1.5}
 .free-search-product-title{padding-block-end:5px;border-bottom:1px solid var(--line);font-size:11px;line-height:1.55;font-weight:700;overflow-wrap:anywhere;color:var(--ink)}
 .offer a{color:var(--acc);text-decoration:none;font-size:11px}
 .pv{font-weight:800;font-size:15px;white-space:nowrap}
@@ -2193,6 +2263,14 @@ svg text{font-family:inherit}
   const textWithCurrency = value => U.esc(value).replace(/([\d۰-۹٠-٩][\d۰-۹٠-٩٬,،]*)\s*تومان/g, (_match, raw) => money(Number(U.digits(raw).replace(/\D/g, '')), 14));
   const iconText = (name, text) => `${icon(name)}<span>${text}</span>`;
 
+  const offerFeedbackControls = offer => {
+    if (S.freeSearch || !S.product) return '';
+    const feedback = App.matchFeedback(offer), verdict = feedback?.verdict || '', index = S.offers.indexOf(offer);
+    return '<div class="offer-feedback" role="group" aria-label="بازخورد تطبیق">' +
+      '<span class="offer-feedback-label">' + (verdict === 'correct' ? 'تطبیق تأییدشدهٔ شما' : '') + '</span>' +
+      '<button type="button" class="' + (verdict === 'correct' ? 'feedback-correct' : '') + '" data-act="matchFeedback" data-verdict="correct" data-offer-index="' + index + '" title="تطبیق درست" aria-label="تطبیق درست" aria-pressed="' + (verdict === 'correct') + '">' + icon('check', 14) + '</button>' +
+      '<button type="button" class="' + (verdict === 'wrong' ? 'feedback-wrong' : '') + '" data-act="matchFeedback" data-verdict="wrong" data-offer-index="' + index + '" title="محصول اشتباه" aria-label="محصول اشتباه" aria-pressed="' + (verdict === 'wrong') + '">' + icon('close', 14) + '</button></div>';
+  };
   const LV = { high: ['تطبیق قوی', 'good'], medium: ['تطبیق احتمالی', 'warn'], low: ['مشکوک', 'bad'] };
   const STATUS = { ok: ['فعال', 'good'], loading: ['در حال دریافت…', ''], empty: ['بدون نتیجه', 'warn'], 'no-match': ['تطبیقی پیدا نشد', 'warn'], error: ['خطا', 'bad'], unavailable: ['در دسترس نیست', ''], off: ['خاموش', ''] };
 
@@ -2238,7 +2316,9 @@ svg text{font-family:inherit}
     if (showTorob && !S.freeSearch && tr && tr.candidates && tr.candidates.length > 1) h += `<div class="card"><div class="muted" style="margin-bottom:4px">محصول تطبیق‌یافته در ترب — اگر رنگ/مدل دیگری مدنظر است تغییر دهید</div><select data-sel="cand" style="width:100%">${tr.candidates.map(c => `<option value="${U.esc(c.key)}" ${c.key === tr.chosenKey ? 'selected' : ''}>${U.esc(c.title)}</option>`).join('')}</select></div>`;
     if (showTorob && tr && tr.tried && tr.tried.length > 1) h += `<div class="muted" style="margin-bottom:6px">جست‌وجوی چندمرحله‌ای: ${U.toFa(tr.tried.length)} عبارت امتحان شد؛ عبارت موفق: «${U.esc(tr.query)}»</div>`;
     const sourceErrors = Object.entries(srcs).filter(([id, st]) => (!sourceFilter || sourceFilter.has(id)) && st.error);
-    const offers = S.offers.filter(offer => !sourceFilter || sourceFilter.has(offer.sourceId));
+    const allOffers = S.offers.filter(offer => !sourceFilter || sourceFilter.has(offer.sourceId));
+    const feedbackPartition = App.partitionMatchFeedback(allOffers);
+    const rejectedOffers = feedbackPartition.rejected, offers = feedbackPartition.visible;
     offers.sort((a, b) => S.sort === 'name' ? a.seller.localeCompare(b.seller, 'fa') : S.sort === 'desc' ? b.price - a.price : a.price - b.price);
     if (offers.length) {
       h += `<div class="row" style="margin-bottom:8px"><span class="select-shell"><select data-sel="sort" aria-label="مرتب‌سازی فروشندگان"><option value="price" ${S.sort === 'price' ? 'selected' : ''}>ارزان‌ترین</option><option value="desc" ${S.sort === 'desc' ? 'selected' : ''}>گران‌ترین</option><option value="name" ${S.sort === 'name' ? 'selected' : ''}>نام فروشنده</option></select></span><button class="btn sec icon-btn" data-act="toggleTable" title="${S.table ? 'نمای کارتی' : 'نمای جدول'}" aria-label="${S.table ? 'نمای کارتی' : 'نمای جدول'}">${icon(S.table ? 'layers' : 'compare')}</button></div>`;
@@ -2260,7 +2340,7 @@ svg text{font-family:inherit}
         const diff = !S.freeSearch && p.price ? (o.price - p.price) / p.price * 100 : null, lv = LV[o.matchLevel] || ['', ''];
         const dd = diff == null ? '' : Math.abs(diff) < 0.5 ? '<span class="muted">هم‌قیمت با این صفحه</span>' : diff < 0 ? `<span class="good">${U.fmtPct(-diff)} ارزان‌تر · صرفه‌جویی ${money(p.price - o.price, 12)}</span>` : `<span class="bad">${U.fmtPct(diff)} گران‌تر</span>`;
         const pct = matchPercent(o), source = Sources.registry[o.sourceId], checked = new Date(o.ts).toLocaleTimeString('fa-IR');
-        const infoTags = [offerInfoTag('روش ارسال', 'bag', o.shippingInfo), offerInfoTag('گارانتی', 'shield', o.warrantyInfo)].filter(Boolean).join('');
+        const infoTags = [offerInfoTag('روش ارسال', 'bag', o.shippingInfo), offerInfoTag('گارانتی', 'shield', o.warrantyInfo)].filter(Boolean).join('') + offerFeedbackControls(o);
         const lowPrice = !S.freeSearch && comparableMedian && o.matchLevel !== 'low' && o.price <= comparableMedian * .65;
         const priceSignal = lowPrice ? `<span class="chip warn" title="${U.toFa(Math.round((1 - o.price / comparableMedian) * 100))}٪ پایین‌تر از میانهٔ قیمت‌های همسان؛ شرایط فروش و موجودی را بررسی کنید.">قیمت غیرمعمول</span>` : '';
         const offerLink = o.sellerUrl ? `<a class="offer-link" href="${U.esc(o.sellerUrl)}" target="_blank" rel="noopener noreferrer" title="بازکردن صفحهٔ فروشنده" aria-label="بازکردن صفحهٔ فروشنده">${icon('link')}</a>` : '';
@@ -2272,6 +2352,8 @@ svg text{font-family:inherit}
     } else if (!S.running && sourceErrors.length) {
       const [sourceId, sourceError] = sourceErrors[0], sourceName = Sources.registry[sourceId]?.label || sourceId;
       h += `<div class="empty-state" role="status"><span class="empty-state-icon">${icon('shield', 18)}</span><div class="empty-state-copy"><b>پاسخ قیمت‌ها دریافت نشد</b><p>${U.esc(sourceName)} خطا داد: ${U.esc(sourceError.error)}. پس از رفع محدودیت سرویس، دوباره تلاش کنید.</p></div><button class="btn sec icon-btn empty-state-action" data-act="${S.freeSearch ? 'manualSearch' : 'compare'}">${iconText('refresh', 'تلاش دوباره')}</button></div>`;
+    } else if (rejectedOffers.length) {
+      h += '<div class="empty-state" role="status"><span class="empty-state-icon">' + icon('check', 18) + '</span><div class="empty-state-copy"><b>پیشنهادهای اشتباه کنار گذاشته شدند</b><p>بازخورد شما برای همین کالا ذخیره شده است؛ از بخش بستهٔ «ردشده با بازخورد شما» می‌توانید آن را برگردانید.</p></div></div>';
     } else if (S.offers.length && sourceFilter) {
       const selectedNames = Object.keys(Sources.registry).filter(id => sourceFilter.has(id)).map(id => Sources.registry[id].label).join('، ');
       h += `<div class="empty-state" role="status"><span class="empty-state-icon">${icon('search', 18)}</span><div class="empty-state-copy"><b>نتیجه‌ای از فروشگاه‌های انتخاب‌شده نیست</b><p>برای «${U.esc(selectedNames)}» قیمت قابل‌نمایشی پیدا نشد. همهٔ فروشگاه‌ها را ببینید یا منبع دیگری را انتخاب کنید.</p></div><button type="button" class="btn sec icon-btn empty-state-action" data-act="resetSourceFilter">${iconText('refresh', 'نمایش همه')}</button></div>`;
@@ -2292,6 +2374,13 @@ svg text{font-family:inherit}
     if (rejectedGroups.length) {
       const rejectedCount = rejectedGroups.reduce((sum, [, st]) => sum + st.nearMiss.length, 0);
       h += `<details class="card rejected-results"><summary><b>نتایج دیگر محصولات</b><small>${U.toFa(rejectedCount)} مورد</small></summary>${rejectedGroups.map(([id, st]) => { const source = Sources.registry[id]; return `<div class="rejected-provider"><div class="rejected-provider-title">${icon(source?.icon || 'global', 15)}<span>${U.esc(source?.label || id)}</span></div><ul>${st.nearMiss.map(item => `<li>${U.esc(item.title)} — ${U.esc(item.reason)}</li>`).join('')}</ul></div>`; }).join('')}</details>`;
+    }
+    if (rejectedOffers.length) {
+      const items = rejectedOffers.map(offer => {
+        const source = Sources.registry[offer.sourceId], index = S.offers.indexOf(offer);
+        return '<div class="user-rejected-row"><div class="user-rejected-copy"><b>' + U.esc(offer.matchTitle || offer.seller) + '</b><small>' + icon(source?.icon || 'global', 12) + ' ' + U.esc(source?.label || offer.sourceId) + ' · ' + U.esc(offer.seller) + ' · ' + money(offer.price, 12) + '</small></div><button type="button" class="btn sec icon-btn user-rejected-action" data-act="restoreMatchFeedback" data-offer-index="' + index + '" title="بازگرداندن به نتایج">' + iconText('refresh', 'بازگردانی') + '</button></div>';
+      }).join('');
+      h += '<details class="card rejected-results"><summary><b>ردشده با بازخورد شما</b><small>' + U.toFa(rejectedOffers.length) + ' مورد</small></summary><div class="user-rejected-offers">' + items + '</div></details>';
     }
     if (!S.offers.length && !Object.keys(srcs).length) h += '<div class="card muted">برای دریافت قیمت فروشندگان «شروع مقایسه» را بزنید.</div>';
     return h;
@@ -2423,6 +2512,9 @@ svg text{font-family:inherit}
     h += settingsSection('هشدار قیمت', 'bell', alertSettings);
     const diagnostics = `<div class="diagnostics-option"><div class="diagnostics-option-copy">${icon('bug')}<div><b>گزارش و عیب‌یابی</b><small>نسخهٔ افزونه، رویدادها و خطاهای اخیر</small></div></div><button type="button" class="btn sec icon-btn diagnostics-open" data-tab="log" aria-controls="body" title="بازکردن گزارش و عیب‌یابی">${iconText('bug', 'بازکردن')}</button></div>`;
     h += settingsSection('عیب‌یابی', 'bug', diagnostics);
+    const feedbackCount = Array.isArray(Store.get().matchFeedback) ? Store.get().matchFeedback.length : 0;
+    const feedbackSettings = '<div class="match-feedback-settings"><div class="match-feedback-copy"><b>بازخوردهای تطبیق · ' + U.toFa(feedbackCount) + ' نمونه</b><small>با دکمه‌های درست/اشتباه روی پیشنهادها، نتیجه‌ها برای همان کالا شخصی‌تر می‌شوند. داده‌ها فقط روی این دستگاه می‌مانند و به سرور ارسال نمی‌شوند.</small></div><button type="button" class="btn sec icon-btn" data-act="clearMatchFeedback" title="پاک‌کردن نمونه‌های بازخورد" ' + (feedbackCount ? '' : 'disabled') + '>' + iconText('trash', 'پاک‌کردن') + '</button></div>';
+    h += settingsSection('یادگیری تطبیق', 'check', feedbackSettings);
     const dataActions = `<div class="btns"><button class="btn sec icon-btn" data-act="expCsv">${iconText('download', 'خروجی CSV')}</button><button class="btn sec icon-btn" data-act="expJson">${iconText('download', 'خروجی JSON')}</button><button class="btn sec icon-btn" data-act="impCsv">${iconText('upload', 'ورود CSV')}</button><button class="btn bad icon-btn" data-act="clearProd" title="پاک‌کردن تاریخچهٔ محلی این محصول">${iconText('trash', 'حذف محصول')}</button><button class="btn bad icon-btn" data-act="clearAll" title="پاک‌کردن همهٔ داده‌ها و تنظیمات">${iconText('trash', 'حذف همه')}</button></div><input type="file" id="file" accept=".csv" style="display:none">`;
     const aboutData = `<div class="about-data-layout"><div><div class="about-copy"><b>تخفیف‌سنج</b><p>ابزاری برای مقایسهٔ قیمت، بررسی سابقه و پیگیری کاهش قیمت محصولات در فروشگاه‌های پشتیبانی‌شده.</p></div><div class="about-data-actions"><div class="about-repo"><a href="https://github.com/Soheil-Aghayani/Takhfifsanj" target="_blank" rel="noopener noreferrer" aria-label="مخزن تخفیف‌سنج در گیت‌هاب" title="مخزن تخفیف‌سنج در گیت‌هاب">${icon('global')}<span>مخزن پروژه</span></a></div><div class="contact-links" aria-label="راه‌های تماس"><a href="mailto:soheyl.aghayani@gmail.com" aria-label="ارسال ایمیل" title="ایمیل">${icon('letter')}</a><a href="https://t.me/env_soh" target="_blank" rel="noopener noreferrer" aria-label="تماس در تلگرام" title="تلگرام">${icon('chat')}</a></div></div></div><section class="saved-data-section" aria-labelledby="savedDataHeading"><h4 class="saved-data-heading" id="savedDataHeading">${icon('file')}<span>داده‌های ذخیره‌شده</span></h4><div class="saved-data-actions">${dataActions}</div></section></div>`;
     h += settingsSection('درباره، تماس و داده‌ها', 'tag', aboutData);
@@ -2782,6 +2874,16 @@ svg text{font-family:inherit}
       if (t.dataset.rm) { const p = db.products[t.dataset.rm]; if (p) p.watch = false; Store.save(); return render(); }
       const a = t.dataset.act;
       if (a === 'copyDiagnostics') return copyDiagnostics();
+      else if (a === 'matchFeedback' || a === 'restoreMatchFeedback') {
+        const index = Number(t.dataset.offerIndex), offer = S.offers[index];
+        if (!Number.isInteger(index) || !offer) return;
+        App.setMatchFeedback(offer, a === 'restoreMatchFeedback' ? null : t.dataset.verdict);
+        return;
+      }
+      else if (a === 'clearMatchFeedback') {
+        if (confirm('همهٔ نمونه‌های بازخورد تطبیق پاک شوند؟')) { Store.clearMatchFeedback(); render(); }
+        return;
+      }
       else if (a === 'resetSourceFilter') { sourceFilter = null; S.showAll = false; return render(); }
       else if (a === 'compare') App.runCompare();
       else if (a === 'toggleTable') { S.table = !S.table; db.settings.table = S.table; Store.save(); render(); }
@@ -2943,7 +3045,7 @@ const Main = (() => {
     };
     const run = () => { try { check(); } catch (e) { Log.error('main', e.message); } };
     setTimeout(run, 600); setInterval(run, 1500);
-    Log.info('main', 'تخفیف‌سنج 15.2.49 آماده شد');
+    Log.info('main', 'تخفیف‌سنج 15.2.50 آماده شد');
   }
   return { init };
 })();

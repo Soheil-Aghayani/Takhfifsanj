@@ -3,7 +3,7 @@ const Store = (() => {
   const KEY = 'ghafel13:db';
   const HISTORY_COOLDOWN_KEY = 'ghafel13:history-cooldown';
   const DEFAULT = () => ({
-    v: 2,
+    v: 2, matchFeedback: [],
     settings: {
       theme: 'dark', productPageOnly: true,
       sources: { torob: true, emalls: true, basalam: true, snappshop: true },
@@ -45,6 +45,7 @@ const Store = (() => {
     }
     if (!db.products || typeof db.products !== 'object' || Array.isArray(db.products)) db.products = {};
     if (!db.collections || typeof db.collections !== 'object' || Array.isArray(db.collections)) db.collections = {};
+    if (!Array.isArray(db.matchFeedback)) db.matchFeedback = [];
     for (const product of Object.values(db.products)) if (product && typeof product === 'object' && !('collectionId' in product)) product.collectionId = '';
     return db;
   }
@@ -79,6 +80,30 @@ const Store = (() => {
     if (p.local.length > MAX_LOCAL) p.local.splice(0, p.local.length - MAX_LOCAL);
     return true;
   }
+  function matchFeedbackFor(productKey, offer) {
+    const candidateKey = Model.matchFeedbackKey(offer).slice(0, 600);
+    return get().matchFeedback.find(item => item.productKey === String(productKey || '') && item.candidateKey === candidateKey) || null;
+  }
+  function setMatchFeedback(productKey, productTitle, offer, verdict) {
+    if (!productKey || !offer) return null;
+    productKey = String(productKey);
+    const candidateKey = Model.matchFeedbackKey(offer).slice(0, 600), records = get().matchFeedback;
+    const kept = records.filter(item => item.productKey !== productKey || item.candidateKey !== candidateKey);
+    if (verdict !== 'correct' && verdict !== 'wrong') {
+      db.matchFeedback = kept; save(); return null;
+    }
+    const entry = {
+      productKey, productTitle: String(productTitle || '').slice(0, 300),
+      sourceId: String(offer.sourceId || '').slice(0, 40), candidateKey,
+      candidateTitle: String(offer.matchTitle || offer.seller || '').slice(0, 300),
+      seller: String(offer.seller || '').slice(0, 120), verdict, updatedAt: Date.now()
+    };
+    kept.push(entry);
+    db.matchFeedback = kept.slice(-500);
+    save();
+    return entry;
+  }
+  function clearMatchFeedback() { db.matchFeedback = []; save(); }
   function reset() { db = DEFAULT(); save(); }
-  return { load, get, save, touchProduct, recordLocal, getHistoryCooldown, setHistoryCooldown, reset, DEFAULT, KEY };
+  return { load, get, save, touchProduct, recordLocal, matchFeedbackFor, setMatchFeedback, clearMatchFeedback, getHistoryCooldown, setHistoryCooldown, reset, DEFAULT, KEY };
 })();

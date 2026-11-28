@@ -184,6 +184,30 @@ const App = (() => {
     p.price = n; p.priceSource = 'دستی'; p.priceTs = Date.now();
     const rec = Store.touchProduct(p.key); Store.recordLocal(rec, n, 'manual', Date.now(), p.variantId); Store.save(); emit();
   }
+  function feedbackProductKey(product) {
+    return String(product?.key || '') + '|variant|' + String(product?.variantId || '');
+  }
+  function matchFeedback(offer) {
+    if (!state.product || state.freeSearch || !offer) return null;
+    return Store.matchFeedbackFor(feedbackProductKey(state.product), offer);
+  }
+  function partitionMatchFeedback(offers) {
+    const visible = [], rejected = [];
+    for (const offer of offers || []) {
+      if (matchFeedback(offer)?.verdict === 'wrong') rejected.push(offer);
+      else visible.push(offer);
+    }
+    return { visible, rejected };
+  }
+  function setMatchFeedback(offer, verdict) {
+    const product = state.product;
+    if (!product || state.freeSearch || !offer || (verdict !== null && verdict !== 'correct' && verdict !== 'wrong')) return null;
+    const title = [product.title, product.variantTitle].filter(Boolean).join(' ');
+    const saved = Store.setMatchFeedback(feedbackProductKey(product), title, offer, verdict);
+    Log.info('match', verdict === 'wrong' ? 'پیشنهاد به‌عنوان محصول اشتباه ثبت شد (محلی)' : verdict === 'correct' ? 'تطبیق درست ثبت شد (محلی)' : 'بازخورد تطبیق بازگردانی شد (محلی)');
+    emit();
+    return saved;
+  }
 
   const selectedVariant = () => state.chart && state.chart.variants[state.variantIdx] || null;
   function historyPoints() { const v = selectedVariant(); return v ? v.points : []; }
@@ -221,7 +245,7 @@ const App = (() => {
   function advice() {
     const p = state.product || {}; const pts = combinedHistoryPoints();
     const hostKey = Extract.matchKnownSite(p.host || '') || '';
-    return Analysis.advise({ current: p.price, offers: state.offers, hostKey, st: Analysis.stats(pts), insp: pts.length ? inspector() : null });
+    return Analysis.advise({ current: p.price, offers: partitionMatchFeedback(state.offers).visible, hostKey, st: Analysis.stats(pts), insp: pts.length ? inspector() : null });
   }
-  return { state, on, emit, pickCandidate, settings, refreshProduct, loadHistory, runCompare, setManualPrice, selectedVariant, historyPoints, localHistoryPoints, combinedHistoryPoints, inspector, advice };
+  return { state, on, emit, pickCandidate, settings, refreshProduct, loadHistory, runCompare, setManualPrice, matchFeedback, setMatchFeedback, partitionMatchFeedback, selectedVariant, historyPoints, localHistoryPoints, combinedHistoryPoints, inspector, advice };
 })();

@@ -31,6 +31,12 @@ const Model = (() => {
     .filter(item => typeof item === 'string')
     .map(item => item.trim())
     .filter(Boolean))];
+  function matchFeedbackKey(offer) {
+    const sourceId = String(offer?.sourceId || '').trim().toLowerCase();
+    const title = U.compact(offer?.matchTitle || '');
+    if (title) return sourceId + '|title|' + title;
+    return sourceId + '|product|' + String(offer?.productId || '').trim() + '|seller|' + U.compact(offer?.seller || '');
+  }
   // One seller price from any source.
   function offer(o) {
     return {
@@ -57,5 +63,5 @@ const Model = (() => {
     return { t: o.t, day: o.day || '', price: o.price, rrp: o.rrp ?? null, seller: o.seller || '', warranty: o.warranty || '',
       marketable: o.marketable !== false, source: o.source, kind: o.kind || 'selling_price', currency: 'IRT' };
   }
-  return { product, offer, point };
+  return { product, offer, point, matchFeedbackKey };
 })();

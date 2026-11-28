@@ -2,10 +2,10 @@
 const Store = (() => {
   const KEY = 'ghafel:db';
   const HISTORY_COOLDOWN_KEY = 'ghafel:history-cooldown';
-  const DEFAULT = () => ({ v: 2, settings: { theme: 'dark', productPageOnly: true, sources: { torob: true, emalls: true, basalam: true, snappshop: true }, alerts: { enabled: true, intervalMin: 60 }, snappCity: 'tehran', pos: null, open: false, tab: 'compare', table: false, wide: false, size: null, snap: true }, products: {}, collections: {} });
+  const DEFAULT = () => ({ v: 2, settings: { theme: 'dark', productPageOnly: true, sources: { torob: true, emalls: true, basalam: true, snappshop: true }, alerts: { enabled: true, intervalMin: 60 }, snappCity: 'tehran', pos: null, open: false, tab: 'compare', table: false, wide: false, size: null, snap: true }, products: {}, collections: {}, matchFeedback: [] });
   function merge(base, src) { for (const k of Object.keys(src || {})) { if (src[k] && typeof src[k] === 'object' && !Array.isArray(src[k]) && base[k] && typeof base[k] === 'object' && !Array.isArray(base[k])) merge(base[k], src[k]); else base[k] = src[k]; } return base; }
   let db = DEFAULT();
-  let ready = Ext.storage.get(KEY).then(r => { try { db = r && r[KEY] ? merge(DEFAULT(), r[KEY]) : DEFAULT(); if (!db.settings.sources || typeof db.settings.sources !== 'object') db.settings.sources = { ...DEFAULT().settings.sources }; if (!db.settings.snappCity) db.settings.snappCity = 'tehran'; if (Number(db.v) < 2) { Object.assign(db.settings.sources, { emalls: true, basalam: true, snappshop: true }); db.v = 2; Ext.storage.set({ [KEY]: db }).catch(e => Log.error('store', 'migration save failed: ' + e.message)); } db.collections ||= {}; for (const product of Object.values(db.products || {})) if (product && typeof product === 'object' && !('collectionId' in product)) product.collectionId = ''; } catch (e) { Log.error('store', 'corrupt db: ' + e.message); db = DEFAULT(); } }).catch(e => { Log.error('store', 'load failed: ' + e.message); });
+  let ready = Ext.storage.get(KEY).then(r => { try { db = r && r[KEY] ? merge(DEFAULT(), r[KEY]) : DEFAULT(); if (!db.settings.sources || typeof db.settings.sources !== 'object') db.settings.sources = { ...DEFAULT().settings.sources }; if (!db.settings.snappCity) db.settings.snappCity = 'tehran'; if (Number(db.v) < 2) { Object.assign(db.settings.sources, { emalls: true, basalam: true, snappshop: true }); db.v = 2; Ext.storage.set({ [KEY]: db }).catch(e => Log.error('store', 'migration save failed: ' + e.message)); } db.collections ||= {}; if (!Array.isArray(db.matchFeedback)) db.matchFeedback = []; for (const product of Object.values(db.products || {})) if (product && typeof product === 'object' && !('collectionId' in product)) product.collectionId = ''; } catch (e) { Log.error('store', 'corrupt db: ' + e.message); db = DEFAULT(); } }).catch(e => { Log.error('store', 'load failed: ' + e.message); });
   const get = () => db;
   function save() { Ext.storage.set({ [KEY]: db }).catch(e => Log.error('store', 'save failed: ' + e.message)); }
   async function getHistoryCooldown() { try { const r = await Ext.storage.get(HISTORY_COOLDOWN_KEY); const until = Number(r?.[HISTORY_COOLDOWN_KEY]); return Number.isFinite(until) ? until : 0; } catch { return 0; } }
@@ -19,6 +19,17 @@ const Store = (() => {
     p.local.push({ t: ts, p: price, src: source, variantId: String(variantId || '') }); if (p.local.length > MAX_LOCAL) p.local.splice(0, p.local.length - MAX_LOCAL);
     return true;
   }
+  function matchFeedbackFor(productKey, offer) { const candidateKey = Model.matchFeedbackKey(offer).slice(0, 600); return db.matchFeedback.find(item => item.productKey === String(productKey || '') && item.candidateKey === candidateKey) || null; }
+  function setMatchFeedback(productKey, productTitle, offer, verdict) {
+    if (!productKey || !offer) return null;
+    productKey = String(productKey);
+    const candidateKey = Model.matchFeedbackKey(offer).slice(0, 600);
+    const kept = db.matchFeedback.filter(item => item.productKey !== productKey || item.candidateKey !== candidateKey);
+    if (verdict !== 'correct' && verdict !== 'wrong') { db.matchFeedback = kept; save(); return null; }
+    const entry = { productKey, productTitle: String(productTitle || '').slice(0, 300), sourceId: String(offer.sourceId || '').slice(0, 40), candidateKey, candidateTitle: String(offer.matchTitle || offer.seller || '').slice(0, 300), seller: String(offer.seller || '').slice(0, 120), verdict, updatedAt: Date.now() };
+    kept.push(entry); db.matchFeedback = kept.slice(-500); save(); return entry;
+  }
+  function clearMatchFeedback() { db.matchFeedback = []; save(); }
   function reset() { db = DEFAULT(); save(); }
-  return { ready, load: () => db, get, save, touchProduct, recordLocal, getHistoryCooldown, setHistoryCooldown, reset, DEFAULT, KEY };
+  return { ready, load: () => db, get, save, touchProduct, recordLocal, matchFeedbackFor, setMatchFeedback, clearMatchFeedback, getHistoryCooldown, setHistoryCooldown, reset, DEFAULT, KEY };
 })();
