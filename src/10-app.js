@@ -7,7 +7,8 @@ const App = (() => {
     sources: {},              // id -> {status, count, note, error, ts, nearMiss}
     dk: null,                 // parsed Digikala product record
     chart: null, chartError: '', chartLoading: false, chartFromCache: false, chartFetchedAt: 0, chartStale: false, historyNotice: '', variantIdx: 0, variantExact: false, variantManual: false,
-    range: 90, tab: 'compare', running: false, sort: 'price', banner: '', freeSearch: false, searchQuery: '',
+    range: 90, tab: 'compare', running: false, sort: 'price', banner: '', freeSearch: false, searchQuery: '', searchMode: 'product',
+    pageComparisonProducts: [], pageComparisonSelected: [], pageComparisonLoading: false, pageComparisonError: '',
     dkFetching: false, dkTs: 0, dkPromise: null, dkProductId: '', historyCooldownUntil: 0, historyCooldownNote: ''
   };
   const subs = new Set(); const emit = () => subs.forEach(f => { try { f(state); } catch (e) { Log.error('ui', e.message); } });
@@ -22,6 +23,64 @@ const App = (() => {
 
   const settings = () => Store.get().settings;
   const keyFor = p => `${p.host}:${p.id || U.compact(location.pathname).slice(0, 60)}`;
+  function comparisonKey(product) {
+    const host = String(product?.host || '').toLowerCase().replace(/^www\./, '');
+    const url = (() => { try { return new URL(product?.url || ''); } catch { return null; } })();
+    const variant = String(product?.variantId || url?.searchParams.get('variant_id') || U.normalize(product?.variantTitle || ''));
+    const route = product?.id || url?.pathname || '';
+    const optionParams = url ? [...url.searchParams.entries()].filter(([key]) => /^(?:variant_id|attribute_pa_[a-z0-9_-]+|color|size|sku)$/i.test(key)).sort(([a], [b]) => a.localeCompare(b)) : [];
+    return `${host}:${route}|variant:${variant}|options:${optionParams.map(([key, value]) => `${key}=${value}`).join('&')}`;
+  }
+  function comparisonSnapshot(product, extra = {}) {
+    if (!product?.title || !product?.url) return null;
+    const record = Model.product(product);
+    return { ...record, key: comparisonKey(record), host: String(record.host || '').toLowerCase().replace(/^www\./, ''), active: !!extra.active, tabId: Number.isInteger(extra.tabId) ? extra.tabId : null };
+  }
+  function uniqueComparisonProducts(products) {
+    const unique = new Map();
+    for (const item of products) { const snapshot = comparisonSnapshot(item, item); if (snapshot && !unique.has(snapshot.key)) unique.set(snapshot.key, snapshot); }
+    return [...unique.values()].sort((a, b) => Number(b.active) - Number(a.active));
+  }
+  function currentComparisonSnapshot() { return state.product ? comparisonSnapshot(state.product, { active: true }) : null; }
+
+  async function loadOpenProductTabs() {
+    if (state.pageComparisonLoading) return;
+    if (typeof Ext === 'undefined' || !Ext.tabs) { state.pageComparisonError = 'خواندن تب‌های باز در نسخهٔ افزونهٔ مرورگر در دسترس است.'; emit(); return; }
+    state.pageComparisonLoading = true; state.pageComparisonError = ''; emit();
+    try {
+      const result = await Ext.runtime.sendMessage({ type: 'ghafel:list-open-products' });
+      if (!result || result.error) throw new Error(result?.error || 'خواندن صفحه‌های باز ناموفق بود.');
+      state.pageComparisonProducts = uniqueComparisonProducts([...(result.products || []), currentComparisonSnapshot()].filter(Boolean));
+      state.pageComparisonSelected = state.pageComparisonProducts.filter(product => product.active).map(product => product.key);
+      if (!state.pageComparisonProducts.length) state.pageComparisonError = 'صفحهٔ محصولی از فروشگاه‌های پشتیبانی‌شده پیدا نشد.';
+      else if (state.pageComparisonProducts.length < 2) state.pageComparisonError = 'برای مقایسه، دست‌کم دو صفحهٔ محصول را در تب‌های باز داشته باشید.';
+    } catch (error) { state.pageComparisonError = error.message || 'خواندن صفحه‌های باز ناموفق بود.'; }
+    state.pageComparisonLoading = false; emit();
+  }
+  async function addProductLink(rawUrl) {
+    const url = String(rawUrl || '').trim();
+    if (state.pageComparisonLoading) return;
+    if (typeof Ext === 'undefined' || !Ext.tabs) { state.pageComparisonError = 'افزودن لینک در نسخهٔ افزونهٔ مرورگر در دسترس است.'; emit(); return; }
+    state.pageComparisonLoading = true; state.pageComparisonError = ''; emit();
+    try {
+      const result = await Ext.runtime.sendMessage({ type: 'ghafel:read-product-link', url });
+      if (!result || result.error || !result.product) throw new Error(result?.error || 'محصول از این لینک خوانده نشد.');
+      const current = currentComparisonSnapshot(), linked = comparisonSnapshot(result.product);
+      if (!linked) throw new Error('عنوان یا نشانی صفحهٔ محصول خوانده نشد.');
+      state.pageComparisonProducts = uniqueComparisonProducts([...state.pageComparisonProducts, current, { ...linked, active: false }].filter(Boolean));
+      state.pageComparisonSelected = [...new Set([current?.key, linked.key].filter(Boolean))];
+      state.pageComparisonError = '';
+    } catch (error) { state.pageComparisonError = error.message || 'خواندن لینک محصول ناموفق بود.'; }
+    state.pageComparisonLoading = false; emit();
+  }
+  function setPageComparisonSelection(keys) {
+    const allowed = new Set(state.pageComparisonProducts.map(product => product.key));
+    state.pageComparisonSelected = [...new Set((Array.isArray(keys) ? keys : []).filter(key => allowed.has(key)))];
+    emit();
+  }
+  function clearPageComparison() {
+    state.pageComparisonProducts = []; state.pageComparisonSelected = []; state.pageComparisonError = ''; emit();
+  }
 
   async function refreshProduct() {
     const x = Extract.product(document);
@@ -138,7 +197,7 @@ const App = (() => {
     const pageProduct = state.product || await refreshProduct();
     const searchQuery = String(opts.query || '').trim();
     const freeSearch = opts.freeSearch === true && !!searchQuery;
-    state.freeSearch = freeSearch; state.searchQuery = freeSearch ? searchQuery : '';
+    state.freeSearch = freeSearch; state.searchQuery = freeSearch ? searchQuery : ''; state.searchMode = freeSearch ? (opts.mode === 'related' ? 'related' : 'manual') : 'product';
     if (!pageProduct.title && !freeSearch) { state.offers = []; state.sources = {}; state.banner = 'نام محصول در این صفحه پیدا نشد.'; emit(); return; }
     const p = freeSearch
       ? Model.product({ id: `manual-search:${U.compact(searchQuery)}`, key: `manual-search:${U.compact(searchQuery)}`, host: 'manual-search', title: searchQuery })
@@ -166,6 +225,11 @@ const App = (() => {
       emit();
     }));
     state.running = false; emit();
+  }
+  function runRelatedSearch() {
+    const query = Match.broadenedQuery(state.product?.title || '');
+    if (!query) { state.banner = 'عبارت کافی برای گسترش جست‌وجو پیدا نشد.'; emit(); return; }
+    return runCompare({ query, freeSearch: true, mode: 'related' });
   }
 
   // Switch the matched Torob product (e.g. another colour/model variant) without re-running other sources.
@@ -247,5 +311,5 @@ const App = (() => {
     const hostKey = Extract.matchKnownSite(p.host || '') || '';
     return Analysis.advise({ current: p.price, offers: partitionMatchFeedback(state.offers).visible, hostKey, st: Analysis.stats(pts), insp: pts.length ? inspector() : null });
   }
-  return { state, on, emit, pickCandidate, settings, refreshProduct, loadHistory, runCompare, setManualPrice, matchFeedback, setMatchFeedback, partitionMatchFeedback, selectedVariant, historyPoints, localHistoryPoints, combinedHistoryPoints, inspector, advice };
+  return { state, on, emit, pickCandidate, settings, refreshProduct, loadHistory, runCompare, runRelatedSearch, loadOpenProductTabs, addProductLink, setPageComparisonSelection, clearPageComparison, setManualPrice, matchFeedback, setMatchFeedback, partitionMatchFeedback, selectedVariant, historyPoints, localHistoryPoints, combinedHistoryPoints, inspector, advice };
 })();

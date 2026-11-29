@@ -17,7 +17,7 @@ const Ext = (() => {
   };
   const alarms = api.alarms ? { create: (name, info) => api.alarms.create(name, info), onAlarm: api.alarms.onAlarm, clear: name => wrap(api.alarms, 'clear')(name) } : null;
   const notifications = api.notifications ? { create: (id, opts) => wrap(api.notifications, 'create')(id, opts), onClicked: api.notifications.onClicked } : null;
-  const tabs = api.tabs ? { create: opts => wrap(api.tabs, 'create')(opts), query: q => wrap(api.tabs, 'query')(q), sendMessage: (id, msg) => wrap(api.tabs, 'sendMessage')(id, msg) } : null;
+  const tabs = api.tabs ? { create: opts => wrap(api.tabs, 'create')(opts), query: q => wrap(api.tabs, 'query')(q), sendMessage: (id, msg) => wrap(api.tabs, 'sendMessage')(id, msg), remove: id => wrap(api.tabs, 'remove')(id) } : null;
   const action = api.action || api.browserAction || null;
   return { isFirefox: hasBrowser, storage, runtime, alarms, notifications, tabs, action, raw: api };
 })();

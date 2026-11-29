@@ -75,6 +75,7 @@ details.card summary{cursor:pointer;list-style:none}details.card summary::-webki
 .manual-search{display:flex;align-items:center;gap:6px;margin-bottom:9px;padding:4px;border:1px solid var(--line);border-radius:12px;background:var(--card)}
 .manual-search input[type=text]{flex:1;min-width:0;height:36px;padding:5px 9px;border:0;background:transparent;box-shadow:none}
 .manual-search .btn{width:38px;height:38px;padding:0;flex:0 0 38px}
+.page-compare-card{margin-top:10px}.page-compare-card>summary{display:flex;align-items:center;justify-content:space-between;gap:8px;font-weight:700}.page-compare-card>summary::after{content:"";width:8px;height:8px;flex:0 0 8px;border-inline-end:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(45deg);transition:transform .18s ease}.page-compare-card[open]>summary::after{transform:rotate(225deg)}.page-compare-summary{display:flex;align-items:center;gap:7px;min-width:0}.page-compare-body{padding-top:9px}.page-compare-actions{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}.page-compare-products{display:grid;gap:7px;max-height:190px;overflow:auto;margin:8px 0}.page-product-choice{display:grid;grid-template-columns:20px minmax(0,1fr);align-items:center;gap:8px;min-height:46px;padding:7px 9px;border:1px solid var(--line);border-radius:10px;background:var(--panel)}.page-product-choice input{width:17px;height:17px;accent-color:var(--acc);margin:0}.page-product-choice-copy{display:grid;gap:3px;min-width:0}.page-product-choice-copy b{font-size:11px;line-height:1.45;overflow-wrap:anywhere}.page-product-choice-copy small{display:flex;align-items:center;gap:5px;color:var(--mut);font-size:10px;flex-wrap:wrap}.page-product-choice-copy small .brand-logo{width:13px;height:13px;object-fit:contain}.page-compare-error{color:var(--mut);font-size:11px;line-height:1.5;margin:7px 0}.page-comparison-wrap{max-width:100%;overflow:auto;overscroll-behavior:contain;border:1px solid var(--line);border-radius:10px}.page-comparison-table{width:100%;min-width:430px;border-collapse:collapse;font-size:11px}.page-comparison-table th,.page-comparison-table td{padding:8px 7px;text-align:right;vertical-align:top;border-bottom:1px solid var(--line);min-width:84px;max-width:170px;overflow-wrap:anywhere}.page-comparison-table th:first-child,.page-comparison-table td:first-child{position:sticky;right:0;z-index:1;background:var(--card);min-width:68px;color:var(--mut)}.page-comparison-table thead th{background:var(--panel);font-weight:700}.page-comparison-table tr:last-child td{border-bottom:0}.page-comparison-table tr.compare-different td:not(:first-child){background:var(--warn-soft)}.page-comparison-table a{color:var(--ink);text-decoration:none}.page-comparison-table a:hover{text-decoration:underline}.page-compare-note{margin:7px 1px 0;color:var(--mut);font-size:10px;line-height:1.5}
 .source-row{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}
 .source-chip{all:unset;box-sizing:border-box;display:inline-flex;align-items:center;gap:5px;padding:3px 8px;border-radius:999px;border:1px solid var(--line);color:var(--mut);font-size:10.5px;line-height:1.4;cursor:pointer;transition:color .16s ease,border-color .16s ease,background-color .16s ease,opacity .16s ease}
 .source-chip .icon{width:14px;height:14px}
@@ -93,6 +94,7 @@ details.card summary{cursor:pointer;list-style:none}details.card summary::-webki
 .empty-state-copy b{display:block;margin:0 0 3px;color:var(--ink);font-size:12px}
 .empty-state-copy p{margin:0;color:var(--mut);font-size:11px;line-height:1.55}
 .empty-state-action{grid-column:2;justify-self:start;margin-top:2px}
+.empty-state-actions{grid-column:2;display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-top:2px}
 .history-toolbar{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:2px 0 10px}
 .history-ranges{display:flex;align-items:center;gap:4px}
 .history-ranges .btn{padding:6px 9px}
@@ -219,6 +221,7 @@ details.card summary{cursor:pointer;list-style:none}details.card summary::-webki
 .offer{display:grid;grid-template-columns:minmax(0,1fr);gap:8px}.offer.best{border-color:var(--acc2);box-shadow:0 0 0 1px var(--acc2) inset}
 .offer-top-row,.offer-bottom-row{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0;direction:rtl}
 .offer-top-row{align-items:flex-start}.offer-seller-group,.offer-source-score{display:flex;align-items:center;gap:7px;flex-wrap:wrap;min-width:0}
+.offer-match-evidence{position:relative;display:inline-flex;vertical-align:middle;color:var(--mut)}.offer-match-evidence>summary{display:grid;place-items:center;width:24px;height:24px;border:1px solid var(--line);border-radius:8px;cursor:pointer;list-style:none}.offer-match-evidence>summary::-webkit-details-marker{display:none}.offer-match-evidence[open]>summary{color:var(--acc2);border-color:var(--acc2)}.offer-match-evidence-body{position:absolute;z-index:5;top:calc(100% + 5px);right:0;width:min(245px,72vw);padding:9px 11px;border:1px solid var(--line);border-radius:10px;background:var(--panel);box-shadow:0 8px 22px rgba(0,0,0,.2);color:var(--ink);font-size:10.5px;line-height:1.65}.offer-match-evidence-body div+div{margin-top:3px}
 .offer-seller-group{flex:1 1 auto}.offer-seller-group>b{font-size:12px}.offer-diff{font-size:10.5px;white-space:nowrap}
 .offer-link{display:grid;place-items:center;flex:0 0 32px;width:32px;height:32px;border:1px solid var(--line);border-radius:9px;color:var(--acc2);text-decoration:none}
 .offer-link .icon{width:16px;height:16px}.offer-price{flex:0 0 auto;text-align:left;font-size:15px;font-weight:800;white-space:nowrap}
@@ -328,6 +331,46 @@ svg text{font-family:inherit}
   const textWithCurrency = value => U.esc(value).replace(/([\d۰-۹٠-٩][\d۰-۹٠-٩٬,،]*)\s*تومان/g, (_match, raw) => money(Number(U.digits(raw).replace(/\D/g, '')), 14));
   const iconText = (name, text) => `${icon(name)}<span>${text}</span>`;
 
+  function comparePageSource(product) {
+    const host = String(product?.host || '').toLowerCase().replace(/^www\./, ''), mapping = [
+      ['digikala.com', { label: 'دیجی‌کالا', icon: '' }], ['torob.com', { id: 'torob' }], ['basalam.com', { id: 'basalam' }],
+      ['snappshop.ir', { id: 'snappshop' }], ['emalls.ir', { id: 'emalls' }]
+    ];
+    const entry = mapping.find(([domain]) => host === domain || host.endsWith('.' + domain));
+    const source = entry?.[1].id && Sources.registry[entry[1].id];
+    return source ? { id: entry[1].id, label: source.label, icon: source.icon } : { id: '', label: entry?.[1].label || host || 'فروشگاه', icon: entry?.[1].icon || '' };
+  }
+  function pageComparisonPanel() {
+    const products = S.pageComparisonProducts || [], selected = new Set(S.pageComparisonSelected || []), chosen = products.filter(product => selected.has(product.key));
+    const checkboxes = products.map(product => {
+      const source = comparePageSource(product);
+      return `<label class="page-product-choice"><input type="checkbox" data-sel="compareProduct" value="${U.esc(product.key)}" ${selected.has(product.key) ? 'checked' : ''}><span class="page-product-choice-copy"><b>${U.esc(product.title)}</b><small>${source.icon ? icon(source.icon, 13) : ''}<span>${U.esc(source.label)}</span><span>·</span><span>${product.price ? money(product.price, 12) : 'قیمت پیدا نشد'}</span>${product.variantTitle ? `<span>· ${U.esc(product.variantTitle)}</span>` : ''}</small></span></label>`;
+    }).join('');
+    let body = `<div class="page-compare-actions"><button type="button" class="btn sec icon-btn" data-act="loadOpenProducts" ${S.pageComparisonLoading ? 'disabled' : ''}>${icon(S.pageComparisonLoading ? 'refresh' : 'layers')}<span>${S.pageComparisonLoading ? 'در حال خواندن…' : 'انتخاب از تب‌های باز'}</span></button>${products.length ? `<button type="button" class="btn sec icon-btn" data-act="clearPageCompare" aria-label="پاک‌کردن مقایسهٔ کالاها">${icon('close')}</button>` : ''}</div>`;
+    if (S.pageComparisonError) body += `<p class="page-compare-error" role="status">${U.esc(S.pageComparisonError)}</p>`;
+    if (products.length) body += `<div class="page-compare-products" role="group" aria-label="انتخاب کالاها برای مقایسه">${checkboxes}</div>`;
+    if (chosen.length >= 2) {
+      const specsByKey = new Map(chosen.map(product => [product.key, Match.specs(`${product.title} ${product.variantTitle || ''}`)]));
+      const fields = [
+        { label: 'کالا', value: product => `<a href="${U.esc(product.url)}" target="_blank" rel="noopener noreferrer">${U.esc(product.title)}</a>`, plain: product => U.normalize(product.title) },
+        { label: 'قیمت فعلی', value: product => product.price ? money(product.price, 13) : '—', plain: product => product.price || '' },
+        { label: 'فروشگاه', value: product => { const source = comparePageSource(product); return `${source.icon ? icon(source.icon, 14) : ''} ${U.esc(source.label)}`; }, plain: product => comparePageSource(product).label },
+        { label: 'برند', value: product => Match.brandFamilies(product.title).map(Match.brandLabel).join('، ') || '—', plain: product => Match.brandFamilies(product.title).join(',') },
+        { label: 'نوع کالا', value: product => Match.productTypes(product.title).map(Match.typeLabel).join('، ') || '—', plain: product => Match.productTypes(product.title).join(',') },
+        { label: 'کد مدل', value: product => Match.modelCodes(product.title).join('، ') || '—', plain: product => Match.modelCodes(product.title).join(',') },
+        { label: 'واریانت صفحه', value: product => U.esc(product.variantTitle || '—'), plain: product => U.normalize(product.variantTitle || '') }
+      ];
+      const units = [...new Set(chosen.flatMap(product => Object.keys(specsByKey.get(product.key) || {})))].sort();
+      for (const unit of units) fields.push({ label: Match.specLabel(unit), value: product => { const values = specsByKey.get(product.key)?.[unit]; return values ? Match.formatSpec(unit, values) : '—'; }, plain: product => [...(specsByKey.get(product.key)?.[unit] || [])].sort((a, b) => a - b).join(',') });
+      body += `<div class="page-comparison-wrap" role="region" aria-label="جدول مقایسهٔ کالاهای انتخاب‌شده" tabindex="0"><table class="page-comparison-table"><thead><tr><th>مشخصه</th>${chosen.map(product => `<th>${U.esc(comparePageSource(product).label)}</th>`).join('')}</tr></thead><tbody>${fields.map(field => {
+        const values = chosen.map(field.plain), distinct = new Set(values.filter(value => value !== '')).size;
+        return `<tr class="${distinct > 1 ? 'compare-different' : ''}"><td>${U.esc(field.label)}</td>${chosen.map(product => `<td>${field.value(product)}</td>`).join('')}</tr>`;
+      }).join('')}</tbody></table></div><p class="page-compare-note">مشخصات از عنوان یا صفحهٔ فروشگاه خوانده شده‌اند؛ خانهٔ خالی یعنی آن منبع اطلاعاتش را اعلام نکرده است.</p>`;
+    } else if (products.length) body += `<p class="page-compare-note">برای دیدن جدول، دست‌کم دو کالا را انتخاب کنید. واریانت‌های دارای شناسهٔ جدا، جدا از هم نگه داشته می‌شوند.</p>`;
+    else body += '<p class="page-compare-note">صفحه‌های محصول باز را انتخاب کنید یا پیوند محصول را در کادر جست‌وجو وارد کنید.</p>';
+    return `<details class="card page-compare-card" ${products.length || S.pageComparisonError ? 'open' : ''}><summary><span class="page-compare-summary">${icon('compare', 15)}<span>مقایسهٔ چند کالا</span></span></summary><div class="page-compare-body">${body}</div></details>`;
+  }
+
   const offerFeedbackControls = offer => {
     if (S.freeSearch || !S.product) return '';
     const feedback = App.matchFeedback(offer), verdict = feedback?.verdict || '', index = S.offers.indexOf(offer);
@@ -368,7 +411,8 @@ svg text{font-family:inherit}
     const filterIdentity = S.freeSearch ? `search:${S.searchQuery}` : `product:${S.key}`;
     if (sourceFilterIdentity !== filterIdentity) { sourceFilterIdentity = filterIdentity; sourceFilter = null; }
     h += `<div class="compare-actions"><button class="btn primary-action" data-act="compare" ${S.running ? 'disabled' : ''}>${icon('search')}<span>${S.running ? 'در حال جست‌وجو…' : 'مقایسهٔ قیمت‌ها'}</span></button><button class="btn sec icon-btn icon-only" data-act="reread" title="بازخوانی محصول" aria-label="بازخوانی محصول">${icon('refresh')}</button><button class="btn sec icon-btn icon-only" data-act="manual" title="ثبت قیمت دستی" aria-label="ثبت قیمت دستی">${icon('wallet')}</button></div>`;
-    h += `<div class="manual-search"><input type="text" id="q" aria-label="جست‌وجوی آزاد در منابع فعال" placeholder="نام هر محصولی را برای دیدن قیمت فروشگاه‌ها جست‌وجو کنید" value="${U.esc(S.manualQuery || '')}"><button class="btn sec icon-btn" data-act="manualSearch" title="جست‌وجوی آزاد در منابع فعال" aria-label="جست‌وجوی آزاد در منابع فعال">${icon('search')}</button></div>`;
+    h += `<div class="manual-search"><input type="text" id="q" aria-label="جست‌وجوی آزاد یا پیوند صفحهٔ محصول" placeholder="نام کالا یا پیوند صفحهٔ محصول را وارد کنید" value="${U.esc(S.manualQuery || '')}"><button class="btn sec icon-btn" data-act="manualSearch" title="جست‌وجو یا افزودن پیوند محصول" aria-label="جست‌وجو یا افزودن پیوند محصول">${icon('search')}</button></div>`;
+    h += pageComparisonPanel();
     const chips = Object.keys(Sources.registry).map(id => {
       const r = Sources.registry[id], st = srcs[id] || { status: Store.get().settings.sources[id] && r.implemented ? 'idle' : (r.implemented ? 'off' : 'unavailable') };
       const [lbl, cl] = STATUS[st.status] || ['آماده', ''];
@@ -387,7 +431,7 @@ svg text{font-family:inherit}
     offers.sort((a, b) => S.sort === 'name' ? a.seller.localeCompare(b.seller, 'fa') : S.sort === 'desc' ? b.price - a.price : a.price - b.price);
     if (offers.length) {
       h += `<div class="row" style="margin-bottom:8px"><span class="select-shell"><select data-sel="sort" aria-label="مرتب‌سازی فروشندگان"><option value="price" ${S.sort === 'price' ? 'selected' : ''}>ارزان‌ترین</option><option value="desc" ${S.sort === 'desc' ? 'selected' : ''}>گران‌ترین</option><option value="name" ${S.sort === 'name' ? 'selected' : ''}>نام فروشنده</option></select></span><button class="btn sec icon-btn" data-act="toggleTable" title="${S.table ? 'نمای کارتی' : 'نمای جدول'}" aria-label="${S.table ? 'نمای کارتی' : 'نمای جدول'}">${icon(S.table ? 'layers' : 'compare')}</button></div>`;
-      if (S.freeSearch) h += `<div class="card"><b>${icon('search', 15)} نتایج جست‌وجوی «${U.esc(S.searchQuery)}»</b><div class="muted" style="margin-top:5px">عنوان هر کالا در کارت خودش آمده؛ قیمت‌ها بین کالاهای متفاوت با هم مقایسه نشده‌اند.</div></div>`;
+      if (S.freeSearch) h += `<div class="card"><b>${icon('search', 15)} ${S.searchMode === 'related' ? 'نتایج جست‌وجوی گسترده‌تر' : `نتایج جست‌وجوی «${U.esc(S.searchQuery)}»`}</b><div class="muted" style="margin-top:5px">عنوان هر کالا در کارت خودش آمده؛ قیمت‌ها بین کالاهای متفاوت با هم مقایسه نشده‌اند.</div></div>`;
       else if (!sourceFilter) {
         const a = App.advice();
         h += `<div class="card"><b class="${a.tone === 'good' ? 'good' : a.tone === 'warn' ? 'warn' : ''}">مشاور خرید: ${U.esc(a.headline)}</b><ul>${a.points.map(x => `<li class="${x.k === 'good' ? 'good' : x.k === 'warn' ? 'warn' : ''}">${textWithCurrency(x.text)}</li>`).join('')}</ul><div class="muted" style="margin-top:6px">${a.caveats.map(U.esc).join('<br>')}</div></div>`;
@@ -405,13 +449,15 @@ svg text{font-family:inherit}
         const diff = !S.freeSearch && p.price ? (o.price - p.price) / p.price * 100 : null, lv = LV[o.matchLevel] || ['', ''];
         const dd = diff == null ? '' : Math.abs(diff) < 0.5 ? '<span class="muted">هم‌قیمت با این صفحه</span>' : diff < 0 ? `<span class="good">${U.fmtPct(-diff)} ارزان‌تر · صرفه‌جویی ${money(p.price - o.price, 12)}</span>` : `<span class="bad">${U.fmtPct(diff)} گران‌تر</span>`;
         const pct = matchPercent(o), source = Sources.registry[o.sourceId], checked = new Date(o.ts).toLocaleTimeString('fa-IR');
+        const evidence = !S.freeSearch ? Match.evidence(p.title, o.matchTitle, { brandAliases: p.brandAliases || [], variantTitle: p.variantTitle || '' }) : [];
+        const evidenceDetails = evidence.length ? `<details class="offer-match-evidence"><summary title="جزئیات تطبیق" aria-label="جزئیات تطبیق">${icon('tag', 13)}</summary><div class="offer-match-evidence-body">${evidence.map(row => `<div><b>${U.esc(row.label)}:</b> ${U.esc(row.value)}</div>`).join('')}</div></details>` : '';
         const infoTags = [offerInfoTag('روش ارسال', 'bag', o.shippingInfo), offerInfoTag('گارانتی', 'shield', o.warrantyInfo)].filter(Boolean).join('') + offerFeedbackControls(o);
         const lowPrice = !S.freeSearch && comparableMedian && o.matchLevel !== 'low' && o.price <= comparableMedian * .65;
         const priceSignal = lowPrice ? `<span class="chip warn" title="${U.toFa(Math.round((1 - o.price / comparableMedian) * 100))}٪ پایین‌تر از میانهٔ قیمت‌های همسان؛ شرایط فروش و موجودی را بررسی کنید.">قیمت غیرمعمول</span>` : '';
         const offerLink = o.sellerUrl ? `<a class="offer-link" href="${U.esc(o.sellerUrl)}" target="_blank" rel="noopener noreferrer" title="بازکردن صفحهٔ فروشنده" aria-label="بازکردن صفحهٔ فروشنده">${icon('link')}</a>` : '';
         const productTitle = S.freeSearch ? `<div class="free-search-product-title">${U.esc(o.matchTitle || S.searchQuery)}</div>` : '';
         const bestBadge = !S.freeSearch && o.price === bestPrice && o.matchLevel !== 'low' ? '<span class="chip good">ارزان‌ترین</span>' : '';
-        h += `<article class="card offer ${bestBadge ? 'best' : ''}">${productTitle}<div class="offer-top-row"><div class="offer-seller-group"><b>${U.esc(o.seller)}</b>${bestBadge}<span class="offer-diff">${dd}</span>${priceSignal}${infoTags}</div>${offerLink}</div><div class="offer-bottom-row"><div class="offer-source-score"><span class="offer-source">${icon(source?.icon || 'global', 15)}<span>${U.esc(source?.label || o.sourceId)} · ${checked}</span></span>${pct ? `<span class="chip ${lv[1]} match-score" title="${pct}" aria-label="${pct}">${pct}</span>` : ''}</div><strong class="offer-price">${money(o.price, 14)}</strong></div></article>`;
+        h += `<article class="card offer ${bestBadge ? 'best' : ''}">${productTitle}<div class="offer-top-row"><div class="offer-seller-group"><b>${U.esc(o.seller)}</b>${bestBadge}<span class="offer-diff">${dd}</span>${priceSignal}${infoTags}</div>${offerLink}</div><div class="offer-bottom-row"><div class="offer-source-score"><span class="offer-source">${icon(source?.icon || 'global', 15)}<span>${U.esc(source?.label || o.sourceId)} · ${checked}</span></span>${pct ? `<span class="chip ${lv[1]} match-score" title="${pct}" aria-label="${pct}">${pct}</span>` : ''}${evidenceDetails}</div><strong class="offer-price">${money(o.price, 14)}</strong></div></article>`;
       }
       if (offers.length > 5) h += `<div class="btns"><button class="btn sec" data-act="toggleAll">${S.showAll ? 'نمایش کمتر' : 'نمایش همهٔ ' + U.toFa(offers.length) + ' مورد'}</button></div>`;
     } else if (!S.running && sourceErrors.length) {
@@ -430,9 +476,10 @@ svg text{font-family:inherit}
         : sourceFilter
           ? `در ${U.esc(selectedNames)} قیمت قابل‌اتکایی پیدا نشد. همهٔ فروشگاه‌ها را ببینید یا منبع دیگری را انتخاب کنید.`
           : 'برای این محصول نتیجهٔ قابل‌اتکایی در منابع فعال پیدا نشد. مدل یا عبارت جست‌وجو را بررسی کنید؛ قیمت حدسی نمایش داده نمی‌شود.';
+      const canBroaden = !S.freeSearch && !sourceFilter && !sourceErrors.length && !!p.title && Object.values(srcs).some(st => ['no-match', 'empty'].includes(st.status));
       const action = sourceFilter
         ? `<button class="btn sec icon-btn empty-state-action" data-act="resetSourceFilter">${iconText('refresh', 'نمایش همه')}</button>`
-        : S.freeSearch ? '' : `<button class="btn sec icon-btn empty-state-action" data-act="manual">${iconText('wallet', 'ثبت قیمت دستی')}</button>`;
+        : S.freeSearch ? '' : `<div class="empty-state-actions">${canBroaden ? `<button class="btn sec icon-btn" data-act="relatedSearch" ${S.running ? 'disabled' : ''}>${iconText('search', 'جست‌وجوی گسترده‌تر')}</button>` : ''}<button class="btn sec icon-btn" data-act="manual">${iconText('wallet', 'ثبت قیمت دستی')}</button></div>`;
       h += `<div class="empty-state" role="status"><span class="empty-state-icon">${icon('search', 18)}</span><div class="empty-state-copy"><b>${title}</b><p>${detail}</p></div>${action}</div>`;
     }
     const rejectedGroups = S.freeSearch ? [] : Object.entries(srcs).filter(([id, st]) => (!sourceFilter || sourceFilter.has(id)) && st.nearMiss?.length);
@@ -881,6 +928,15 @@ svg text{font-family:inherit}
     if (t < T) t = M; else if (vh - r.bottom < T) t = vh - r.height - M;
     host.style.left = Math.max(0, l) + 'px'; host.style.top = Math.max(0, t) + 'px';
   }
+  async function submitManualSearch() {
+    const query = String($('#q')?.value || '').trim(); S.manualQuery = query;
+    if (/^https?:\/\//i.test(query)) {
+      await App.addProductLink(query);
+      if (!S.pageComparisonError) { S.manualQuery = ''; render(); }
+      return;
+    }
+    App.runCompare(query ? { query, freeSearch: true } : {});
+  }
   function bind() {
     const hdr = $('header'), pill = $('#pill');
     function makeDraggable(el, { ignore, onTap }) {
@@ -952,7 +1008,10 @@ svg text{font-family:inherit}
       else if (a === 'resetSourceFilter') { sourceFilter = null; S.showAll = false; return render(); }
       else if (a === 'compare') App.runCompare();
       else if (a === 'toggleTable') { S.table = !S.table; db.settings.table = S.table; Store.save(); render(); }
-      else if (a === 'manualSearch') { S.manualQuery = ($('#q').value || '').trim(); App.runCompare(S.manualQuery ? { query: S.manualQuery, freeSearch: true } : {}); }
+      else if (a === 'manualSearch') return submitManualSearch();
+      else if (a === 'relatedSearch') App.runRelatedSearch();
+      else if (a === 'loadOpenProducts') App.loadOpenProductTabs();
+      else if (a === 'clearPageCompare') App.clearPageComparison();
       else if (a === 'toggleAll') { S.showAll = !S.showAll; render(); }
       else if (a === 'reread') App.refreshProduct();
       else if (a === 'manual') { const v = Number(U.digits(prompt('قیمت فعلی محصول (تومان):', '') || '').replace(/\D/g, '')); if (v > 0) App.setManualPrice(v); }
@@ -1021,7 +1080,7 @@ svg text{font-family:inherit}
       }
     });
     root.addEventListener('keydown', e => {
-      if (e.target.id === 'q' && e.key === 'Enter') { e.preventDefault(); S.manualQuery = e.target.value.trim(); App.runCompare(S.manualQuery ? { query: S.manualQuery, freeSearch: true } : {}); }
+      if (e.target.id === 'q' && e.key === 'Enter') { e.preventDefault(); submitManualSearch(); }
       else if (e.target.id === 'tgt' && e.key === 'Enter') { e.preventDefault(); root.querySelector('[data-act="setTarget"]')?.click(); }
       else if ((e.target.id === 'collectionName' || e.target.id === 'collectionEditName') && e.key === 'Enter') {
         e.preventDefault(); root.querySelector(`[data-act="${e.target.id === 'collectionName' ? 'createCollection' : 'saveCollection'}"]`)?.click();
@@ -1030,6 +1089,7 @@ svg text{font-family:inherit}
     root.addEventListener('change', e => {
       const t = e.target, st = Store.get().settings;
       if (t.dataset.sel === 'cand') { App.pickCandidate(t.value); return; }
+      else if (t.dataset.sel === 'compareProduct') { App.setPageComparisonSelection([...root.querySelectorAll('[data-sel="compareProduct"]:checked')].map(input => input.value)); return; }
       else if (t.id === 'tgt') return;
       else if (t.dataset.sel === 'collection') { const product = Store.get().products[t.dataset.key]; if (product) product.collectionId = t.value || ''; Store.save(); return render(); }
       else if (t.dataset.sel === 'snappCity') {

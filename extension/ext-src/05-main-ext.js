@@ -5,7 +5,16 @@ const Main = (() => {
     if (window.__GHAFEL_PRO_EXT__) return; window.__GHAFEL_PRO_EXT__ = true;
     await Store.ready; await CreditGuard.verify();
     document.addEventListener('keydown', e => { if (e.altKey && e.shiftKey && e.code === 'KeyG') { e.preventDefault(); UI.toggle(); } });
-    Ext.runtime.onMessage.addListener((msg) => { if (msg && msg.type === 'ghafel:toggle-panel') UI.toggle(); });
+    Ext.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+      if (msg && msg.type === 'ghafel:toggle-panel') { UI.toggle(); return; }
+      if (msg && msg.type === 'ghafel:read-product-snapshot') {
+        try {
+          if (!Extract.looksLikeProductPage()) { sendResponse({ product: null }); return; }
+          const product = Extract.product(document);
+          sendResponse(product?.title ? { product: { ...product, host: location.hostname.replace(/^www\./, '').toLowerCase(), url: location.href } } : { product: null });
+        } catch (error) { sendResponse({ error: error.message || 'خواندن محصول ناموفق بود.' }); }
+      }
+    });
     let lastHref = '', refreshTimer = null;
     const cancelRefresh = () => { if (refreshTimer !== null) { clearTimeout(refreshTimer); refreshTimer = null; } };
     const scheduleRefresh = href => {

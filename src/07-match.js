@@ -114,6 +114,54 @@ const Match = (() => {
     }
     return { ok: conflicts.length === 0, missing, conflicts, expected, found };
   }
+  const EVIDENCE_LABELS = { length: 'طول', ml: 'حجم', l: 'حجم', gb: 'ظرفیت', tb: 'ظرفیت', kg: 'وزن', g: 'وزن', mah: 'ظرفیت باتری', w: 'توان', inch: 'اندازه', cm: 'اندازه', mm: 'اندازه', channel: 'کانال', spf: 'شاخص SPF' };
+  const EVIDENCE_UNITS = { ml: 'میلی‌لیتر', l: 'لیتر', gb: 'گیگابایت', tb: 'ترابایت', kg: 'کیلوگرم', g: 'گرم', mah: 'میلی‌آمپر‌ساعت', w: 'وات', inch: 'اینچ', cm: 'سانتی‌متر', mm: 'میلی‌متر', channel: 'کاناله', spf: '' };
+  const BRAND_LABELS = { romoss: 'Romoss', baseus: 'Baseus', sadoer: 'Sadoer', hiska: 'Hiska', onikuma: 'Onikuma', mcdodo: 'Mcdodo', anker: 'Anker', xiaomi: 'Xiaomi', samsung: 'Samsung', apple: 'Apple', huawei: 'Huawei', ugreen: 'Ugreen', ldnio: 'LDNIO', prime: 'Prime', defacto: 'DeFacto', hoco: 'Hoco', borofone: 'Borofone' };
+  const TYPE_LABELS = { 'sun-care': 'ضدآفتاب', headphones: 'هدفون', speakers: 'اسپیکر', cables: 'کابل', chargers: 'شارژر', 'power-banks': 'پاوربانک' };
+  function formatEvidenceSpec(unit, values) {
+    return [...values].sort((a, b) => a - b).map(value => {
+      if (unit === 'length') {
+        if (value >= 1000) return `${U.toFa(Number((value / 1000).toFixed(3)))} متر`;
+        if (value >= 10) return `${U.toFa(Number((value / 10).toFixed(2)))} سانتی‌متر`;
+        return `${U.toFa(value)} میلی‌متر`;
+      }
+      return `${U.toFa(value)}${EVIDENCE_UNITS[unit] ? ' ' + EVIDENCE_UNITS[unit] : ''}`;
+    }).join('، ');
+  }
+  // Explain only observable match anchors. Missing details are called out rather than implied to match.
+  function evidence(source, candidate, { brandAliases = [], variantTitle = '' } = {}) {
+    const sourceText = [source, variantTitle].filter(Boolean).join(' '), candidateText = String(candidate || '');
+    const rows = [], expectedBrands = [...new Set([...brandFamilies(sourceText), ...(Array.isArray(brandAliases) ? brandAliases : [brandAliases]).flatMap(brandFamilies)])];
+    const candidateBrands = brandFamilies(candidateText);
+    if (expectedBrands.length) {
+      const matched = expectedBrands.filter(id => candidateBrands.includes(id));
+      rows.push({ label: 'برند', value: matched.map(id => BRAND_LABELS[id] || id).join('، ') || 'در عنوان فروشنده ذکر نشده' });
+    }
+    const types = productTypes(sourceText), candidateTypes = productTypes(candidateText);
+    if (types.length) rows.push({ label: 'نوع کالا', value: types.filter(id => candidateTypes.includes(id)).map(id => TYPE_LABELS[id] || id).join('، ') || 'در عنوان فروشنده ذکر نشده' });
+    const codes = modelCodeMatch(sourceText, candidateText);
+    if (codes.codes.length) rows.push({ label: 'کد مدل', value: codes.found.length ? codes.found.join('، ') : `در عنوان فروشنده ذکر نشده (${codes.codes.join('، ')})` });
+    const expectedSpecs = specs(sourceText), candidateSpecs = specs(candidateText);
+    for (const [unit, expected] of Object.entries(expectedSpecs)) {
+      const actual = candidateSpecs[unit];
+      const same = actual && [...expected].some(value => actual.has(value));
+      rows.push({ label: EVIDENCE_LABELS[unit] || unit, value: same ? formatEvidenceSpec(unit, expected) : actual ? `ناسازگار با ${formatEvidenceSpec(unit, expected)}` : `${formatEvidenceSpec(unit, expected)}؛ در عنوان فروشنده ذکر نشده` });
+    }
+    if (variantTitle) {
+      const variantTokens = U.tokens(variantTitle).filter(token => token.length > 2 && !['گارانتی', 'ضمانت', 'اصالت', 'سلامت', 'رنگ', 'color', 'warranty'].includes(token));
+      const candidateTokens = U.tokens(candidateText);
+      const variantNamed = variantTokens.length > 0 && variantTokens.every(token => candidateTokens.some(value => value === token || (Math.min(value.length, token.length) >= 4 && (value.startsWith(token) || token.startsWith(value)))));
+      rows.push({ label: 'واریانت صفحه', value: variantNamed ? `${variantTitle} در عنوان فروشنده هم آمده` : `${variantTitle}؛ عنوان فروشنده واریانت را کامل مشخص نمی‌کند` });
+    }
+    if (!rows.length) rows.push({ label: 'عنوان', value: 'نام فروشنده با نام این صفحه سنجیده شده است' });
+    return rows;
+  }
+  function broadenedQuery(raw) {
+    const tokens = U.normalize(raw).split(/\s+/).filter(Boolean);
+    const stop = new Set(['مدل', 'کد', 'شماره', 'حجم', 'طول', 'وزن', 'ابعاد', 'مناسب', 'برای', 'انواع', 'پوست', 'و', 'به', 'از', 'با', 'در', 'روی', 'را', 'the', 'for', 'with', 'and', 'model', 'code', 'size', 'length', 'volume', 'weight', 'meter', 'meters', 'metre', 'metres', 'cm', 'mm', 'ml', 'kg', 'mah', 'w', 'gb', 'tb', 'گرم', 'کیلوگرم', 'میلی', 'لیتر', 'متر', 'سانتی', 'اینچ', 'وات']);
+    const kept = tokens.filter((token, index) => !stop.has(token) && !/\d/.test(token) && (token.length > 1 || token === 'c' && tokens[index - 1] === 'usb'));
+    return [...new Set(kept)].slice(0, 10).join(' ');
+  }
   function evaluate(src, cand, { strict = false, brandAliases = [] } = {}) {
     const reasons = [], flags = [];
     const base = baseline(src, cand);
@@ -159,5 +207,6 @@ const Match = (() => {
     if (level === 'low') flags.push('suspicious');
     return { ok: true, score: +score.toFixed(2), level, reasons, flags };
   }
-  return { baseline, modelCodes, modelCodeMatch, specs, specCompatibility, brandFamilies, productTypes, evaluate };
+  return { baseline, modelCodes, modelCodeMatch, specs, specCompatibility, brandFamilies, productTypes, evaluate, evidence, broadenedQuery,
+    formatSpec: formatEvidenceSpec, brandLabel: id => BRAND_LABELS[id] || id, typeLabel: id => TYPE_LABELS[id] || id, specLabel: unit => EVIDENCE_LABELS[unit] || unit };
 })();
