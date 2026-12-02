@@ -1,26 +1,5 @@
 import test from 'node:test'; import assert from 'node:assert/strict';
-import fs from 'fs'; import path from 'path'; import { createRequire } from 'module';
-import { fileURLToPath } from 'node:url';
-const require = createRequire(import.meta.url);
-const { JSDOM } = require('jsdom');
-const here = path.dirname(fileURLToPath(import.meta.url));
-const bundle = fs.readFileSync(path.join(here, '../dist/ghafel13.test.js'), 'utf8');
-const old = fs.readFileSync(path.join(here, 'old_engine_exports.js'), 'utf8');
-const J = f => JSON.parse(fs.readFileSync(path.join(here, f), 'utf8'));
-
-function makeEnv(html = '<html><body></body></html>', url = 'https://www.digikala.com/product/dkp-23083919/x/?variant_id=91941577', gm = {}) {
-  const dom = new JSDOM(html, { url, runScripts: 'outside-only', pretendToBeVisual: true });
-  const w = dom.window;
-  // jsdom has no innerText: block-aware polyfill
-  const BLOCK = /^(DIV|P|SECTION|LI|H[1-6]|BUTTON|A|UL|ARTICLE|HEADER|FOOTER)$/;
-  const it = el => { let s = ''; for (const n of el.childNodes) { if (n.nodeType === 3) s += n.textContent; else if (n.nodeType === 1) { if (['SCRIPT', 'STYLE'].includes(n.tagName)) continue; const t = it(n); s += BLOCK.test(n.tagName) ? '\n' + t + '\n' : t; } } return s.replace(/\n+/g, '\n').trim(); };
-  Object.defineProperty(w.HTMLElement.prototype, 'innerText', { get() { return it(this); } });
-  const store = {}; w.GM_getValue = (k, d) => (k in store ? store[k] : d); w.GM_setValue = (k, v) => { store[k] = v; };
-  w.__store = store; Object.assign(w, gm);
-  w.eval(old);
-  const api = w.eval(bundle);
-  return { dom, w, api, old: w.__old };
-}
+import { makeEnv, J } from './test-env.mjs';
 
 test('Jalali -> Gregorian matches jdatetime for 1395..1415 (every day)', () => {
   const { api } = makeEnv(); const fx = J('fx_jalali.json'); let n = 0;
@@ -117,6 +96,17 @@ test('match: spec mismatch (capacity) rejected, model w/o code flagged', () => {
   assert.equal(api.Match.evaluate('گوشی سامسونگ Galaxy A07 ظرفیت 64 گیگابایت', 'گوشی سامسونگ Galaxy A07 ظرفیت 128 گیگابایت').ok, false);
   assert.equal(api.Match.evaluate('گوشی سامسونگ Galaxy A07 ظرفیت 64 گیگابایت', 'گوشی موبایل سامسونگ Galaxy A07 ظرفیت 64 گیگابایت').ok, true);
   const nc = api.Match.evaluate('شیر کم چرب میهن یک لیتری', 'شیر کم چرب میهن یک لیتری'); assert.ok(nc.flags.includes('no-model-code')); assert.ok(nc.score <= 0.85);
+});
+
+test('match: Samsung EB-P4520 power bank rejects a conflicting capacity, wattage, or product type', () => {
+  const { api } = makeEnv();
+  const source = 'پاوربانک سامسونگ 45 وات مدل EB-P4520 ظرفیت 20000 میلی‌آمپر ساعت';
+  const aliases = ['سامسونگ', 'Samsung'];
+  const match = title => api.Match.evaluate(source, title, { strict: true, brandAliases: aliases });
+  assert.equal(match('پاوربانک 45W سامسونگ EB-P4520 ظرفیت 20000mAh').ok, true);
+  assert.equal(match('پاوربانک 45W سامسونگ EB-P4520 ظرفیت 10000mAh').ok, false);
+  assert.equal(match('پاوربانک 25W سامسونگ EB-P4520 ظرفیت 20000mAh').ok, false);
+  assert.equal(match('شارژر سامسونگ 45W مدل EB-P4520 ظرفیت 20000mAh').ok, false);
 });
 
 test('match: cable lengths normalize across units and reject conflicting or mixed length evidence', () => {
@@ -459,6 +449,7 @@ test('UI: exactly ONE panel host, mount is idempotent, every tab renders, legacy
     assert.doesNotMatch(card.textContent, /ارسال: نامشخص|تکراری‌ها حذف شد/);
     assert.match(card.querySelector('.match-score')?.textContent || '', /^[۰-۹]+٪$/);
   }
+  assert.doesNotMatch(root.querySelector('#body').textContent, /تطبیق احتمالی|تطبیق قوی|تطبیق نامطمئن/);
   const emallsCard = [...root.querySelectorAll('.offer')].find(card => card.querySelector('.offer-info'));
   const shipping = emallsCard.querySelector('.offer-info'); assert.ok(shipping); assert.equal(shipping.open, false);
   shipping.open = true; assert.match(shipping.querySelector('.offer-info-body').textContent, /پست.*تیپاکس.*ارسال رایگان/);

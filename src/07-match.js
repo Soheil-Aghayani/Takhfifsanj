@@ -1,4 +1,4 @@
-/* ===== Match: product matching with confidence. `baseline` is the exact 8.7 rule; `evaluate` adds model/spec/brand/category checks. ===== */
+/* ===== Match: product matching with structured evidence. `baseline` is the exact 8.7 rule; `evaluate` adds model/spec/brand/category checks. ===== */
 const Match = (() => {
   // 8.7 rule (kept byte-for-byte in behaviour, verified by differential test).
   function baseline(src, cand) {
