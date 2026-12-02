@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         تخفیف‌سنج
 // @namespace    ghafel-com-pro
-// @version      15.2.53
+// @version      15.2.54
 // @description  مقایسهٔ قیمت فروشندگان، تاریخچهٔ قیمت دیجی‌کالا، بازرس تخفیف، واچ‌لیست و هشدار قیمت
 // @author       GHAFEL_com (Original Creator)
 // @contributor  RealMahdi_a (Upgrade & Development)
@@ -20,10 +20,11 @@
 // @connect      services.basalam.com
 // @connect      basalam.com
 // @connect      apix.snappshop.ir
+// @connect      qcommercegw.tapsi.shop
 // @noframes
 // @run-at       document-idle
 // ==/UserScript==
-/* تخفیف‌سنج 15.2.53 — Original Creator: GHAFEL_com (https://t.me/GHAFEL_com) · Upgrade & Development: RealMahdi_a (https://t.me/RealMahdi_a) · Website: https://aqilistudio.ir/
+/* تخفیف‌سنج 15.2.54 — Original Creator: GHAFEL_com (https://t.me/GHAFEL_com) · Upgrade & Development: RealMahdi_a (https://t.me/RealMahdi_a) · Website: https://aqilistudio.ir/
    Built from readable modules in /src. The 8.7 engine logic is preserved in src/06-extract.js (extraction),
    src/07-match.js (baseline rule) and src/08-sources.js (Torob flow). */
 (function () {
@@ -33,7 +34,8 @@
 /* Shared allow-list for every network path in the userscript and extension builds. */
 const NETWORK_ALLOWED_HOSTS = Object.freeze([
   'api.torob.com', 'torob.com', 'api.digikala.com', 'www.digikala.com', 'digikala.com',
-  'emalls.ir', 'services.basalam.com', 'basalam.com', 'apix.snappshop.ir'
+  'emalls.ir', 'services.basalam.com', 'basalam.com', 'apix.snappshop.ir',
+  'qcommercegw.tapsi.shop'
 ]);
 
 
@@ -134,7 +136,7 @@ const Store = (() => {
     v: 2, matchFeedback: [],
     settings: {
       theme: 'dark', productPageOnly: true,
-      sources: { torob: true, emalls: true, basalam: true, snappshop: true },
+      sources: { torob: true, emalls: true, basalam: true, snappshop: true, digikala_shop: true, tapsi_shop: true },
       alerts: { enabled: true, intervalMin: 60 },
       snappCity: 'tehran', pos: null, open: false, tab: 'compare', table: false, wide: false, size: null, snap: true
     },
@@ -349,9 +351,11 @@ const Model = (() => {
       sellerUrl: safeHttpUrl(o.sellerUrl), // External seller links must be ordinary HTTP(S) URLs.
       price: o.price,                     // Seller price (toman)
       currency: 'IRT',
-      shippingCost: o.shippingCost ?? null, // null = unknown (never guessed)
+      shippingCost: typeof o.shippingCost === 'number' && Number.isFinite(o.shippingCost) && o.shippingCost >= 0 ? Math.round(o.shippingCost) : null, // null = unknown (never guessed)
       shippingInfo: infoList(o.shippingInfo),
       warrantyInfo: infoList(o.warrantyInfo),
+      stockInfo: infoList(o.stockInfo),
+      cityInfo: infoList(o.cityInfo),
       ts: o.ts || now(),                  // Timestamp
       dataSource: o.dataSource || o.sourceId, // Data source (endpoint family)
       matchConfidence: o.matchConfidence ?? null, // Match confidence 0..1
@@ -1069,8 +1073,9 @@ const Sources = (() => {
           ...(s.guarantee_info?.status === 'enabled' ? ['وضعیت گارانتی: فعال'] : []),
           ...badges.filter(value => /گارانتی|ضمانت/.test(value))
         ].map(value => value.trim()).filter(Boolean))];
+        const details = marketOfferDetails({ ...s, ...more }, { shippingInfo, warrantyInfo });
         return Model.offer({ sourceId: 'torob', productId: prod.id, seller: key ? (Extract.KNOWN[key][0] || key) : shop, sellerKey: key || '', sellerUrl: String(s.page_url || s.redirect_url || s.product_url || s.url || ''), price: Number(s.price ?? s.price_value),
-          ts, dataSource: 'torob:base-product/sellers', matchConfidence: freeSearch ? null : ev.score, matchLevel: freeSearch ? '' : ev.level, matchTitle: baseTitle, flags: freeSearch ? [] : ev.flags, shippingInfo, warrantyInfo });
+          ts, dataSource: 'torob:base-product/sellers', matchConfidence: freeSearch ? null : ev.score, matchLevel: freeSearch ? '' : ev.level, matchTitle: baseTitle, flags: freeSearch ? [] : ev.flags, ...details });
       });
       if (excluded) Log.info('torob', `${excluded} صفحهٔ فروش نامرتبط حذف شد`);
       const raw = mapped.filter(o => o.seller && o.price > 0);
@@ -1189,6 +1194,8 @@ const Sources = (() => {
   const EMALLS_REF = 'https://emalls.ir/';
   const BASALAM_API = 'https://services.basalam.com/web/v1/search/product/search';
   const SNAPP_API = 'https://apix.snappshop.ir/';
+  const DIGIKALA_SHOP_API = 'https://api.digikala.com/discovery/api/v2/search';
+  const TAPSI_SEARCH_API = 'https://qcommercegw.tapsi.shop/View/v3/SearchView';
   const SNAPP_CITIES = {
     tehran: { label: 'تهران', lat: 35.6892, lng: 51.3890 },
     mashhad: { label: 'مشهد', lat: 36.2972, lng: 59.6067 },
@@ -1221,6 +1228,31 @@ const Sources = (() => {
     const price = Number(U.digits(String(value ?? '')).replace(/\D/g, ''));
     return Number.isFinite(price) && price > 0 ? price : 0;
   };
+  const parseKnownToman = value => {
+    if (typeof value === 'number') return Number.isFinite(value) && value >= 0 ? Math.round(value) : null;
+    if (typeof value !== 'string' || !/^[\d۰-۹٠-٩][\d۰-۹٠-٩٬,،. ]*$/.test(value.trim())) return null;
+    const amount = Number(U.digits(value).replace(/\D/g, ''));
+    return Number.isFinite(amount) ? amount : null;
+  };
+  const detailStrings = (...values) => [...new Set(values.filter(value => typeof value === 'string').map(value => value.trim()).filter(Boolean))];
+  function marketOfferDetails(row, overrides = {}) {
+    const shipping = row?.shipping || row?.delivery || {}, warranty = row?.warranty || row?.guarantee || {};
+    let shippingCost = [row?.shipping_cost_toman, row?.delivery_cost_toman, row?.shippingCostToman, row?.deliveryCostToman,
+      shipping.cost_toman, shipping.shipping_cost_toman, deliveryCostToman(row?.delivery)].map(parseKnownToman).find(value => value !== null) ?? null;
+    const freeShipping = row?.free_shipping === true || shipping.is_free === true || row?.delivery?.is_free === true;
+    if (shippingCost === null && freeShipping) shippingCost = 0;
+    return {
+      shippingCost: overrides.shippingCost ?? shippingCost,
+      shippingInfo: detailStrings(row?.shipping_info, row?.delivery_info, shipping.description, shipping.method, row?.delivery?.description, ...(overrides.shippingInfo || []), ...(freeShipping ? ['ارسال رایگان'] : [])),
+      warrantyInfo: detailStrings(row?.warranty_info, row?.warranty_title, warranty.title, warranty.title_fa, warranty.description, ...(overrides.warrantyInfo || [])),
+      stockInfo: detailStrings(...(row?.availability === true || row?.is_available === true || row?.in_stock === true ? ['موجود'] : []), ...(overrides.stockInfo || [])),
+      cityInfo: detailStrings(row?.city_name, row?.cityName, row?.city?.name, row?.city?.label, ...(overrides.cityInfo || []))
+    };
+  }
+  function deliveryCostToman(delivery) {
+    if (!delivery || typeof delivery !== 'object') return null;
+    return delivery.cost_toman ?? delivery.delivery_cost_toman ?? null;
+  }
   function safeMarketplaceUrl(raw, allowedHosts = []) {
     try {
       const url = new URL(String(raw || ''));
@@ -1268,7 +1300,7 @@ const Sources = (() => {
     const ev = strictMatch(prod, title);
     return ev.reasons[0] || (ev.ok ? 'شباهت عنوان برای نمایش قیمت کافی نیست' : 'تطبیق دقیق مدل یا برند تأیید نشد');
   }
-  function mapMarketOffer(prod, row, { sourceId, title, price, seller, sellerUrl, allowedHosts, priceFactor = 1, dataSource, exclude, freeSearch = false, query = '', dedupeSellerKey = '' } = {}) {
+  function mapMarketOffer(prod, row, { sourceId, title, price, seller, sellerUrl, allowedHosts, priceFactor = 1, dataSource, exclude, freeSearch = false, query = '', dedupeSellerKey = '', detailRow = row, offerDetails = {} } = {}) {
     const name = String(title || '').trim(), url = safeMarketplaceUrl(sellerUrl, allowedHosts);
     if (!name || !url || (exclude && exclude(row, url))) return null;
     const amount = parsePrice(price) * priceFactor;
@@ -1277,7 +1309,8 @@ const Sources = (() => {
     const storeName = String(seller || '').trim();
     const sellerKey = dedupeSellerKey || Extract.matchKnownSite(url) || Extract.matchKnownSite(storeName);
     return Model.offer({ sourceId, productId: prod.id, seller: storeName || sourceId, sellerKey: sellerKey || '', sellerUrl: url, price: amount,
-      ts: Date.now(), dataSource, matchConfidence: freeSearch ? null : ev.score, matchLevel: freeSearch ? '' : ev.level, matchTitle: name, flags: freeSearch ? [] : ev.flags });
+      ts: Date.now(), dataSource, matchConfidence: freeSearch ? null : ev.score, matchLevel: freeSearch ? '' : ev.level, matchTitle: name, flags: freeSearch ? [] : ev.flags,
+      ...marketOfferDetails(detailRow, offerDetails) });
   }
   function marketResult(offers, tried, rejected, nearMiss = [], note = '', error = '') {
     const unique = new Map();
@@ -1437,7 +1470,8 @@ const Sources = (() => {
           const slug = String(row?.vendor?.identifier || '').trim(), id = String(row?.id || '').trim();
           const url = slug && id ? `https://basalam.com/${encodeURIComponent(slug)}/product/${encodeURIComponent(id)}` : '';
           const offer = mapMarketOffer(prod, row, { sourceId: 'basalam', title: row?.name, price: row?.price, priceFactor: 0.1,
-            seller: row?.vendor?.name, sellerUrl: url, allowedHosts: ['basalam.com'], dataSource: 'basalam:guest-product-search', exclude: excludedBasalamProduct, freeSearch, query });
+            seller: row?.vendor?.name, sellerUrl: url, allowedHosts: ['basalam.com'], dataSource: 'basalam:guest-product-search', exclude: excludedBasalamProduct, freeSearch, query,
+            offerDetails: { stockInfo: row?.IsSaleable === true || row?.IsAvailable === true || row?.canAddToCart === true ? ['موجود'] : [] } });
           if (!offer) { rejectCandidate(row?.name, marketMatchReason(prod, row?.name || '')); continue; }
           if (row?.IsSaleable === false || row?.IsAvailable === false || row?.canAddToCart === false || row?.status?.title === 'ناموجود') {
             rejectCandidate(row?.name, 'محصول در باسلام ناموجود است'); continue;
@@ -1498,7 +1532,8 @@ const Sources = (() => {
           const rawPrice = row?.price?.discounted_price || row?.price?.price;
           const offer = mapMarketOffer(prod, row, { sourceId: 'snappshop', title: row?.title, price: rawPrice,
             seller: 'اسنپ‌شاپ', sellerUrl: url, allowedHosts: ['snappshop.ir'], dataSource: 'snappshop:search/v1',
-            exclude: item => item?.is_ads || item?.is_fake, freeSearch, query });
+            exclude: item => item?.is_ads || item?.is_fake, freeSearch, query,
+            offerDetails: { cityInfo: [city.label], stockInfo: row?.availability === true || row?.is_available === true ? ['موجود'] : [] } });
           if (offer) {
             offers.push(offer);
             if (loggedOffers < 5) {
@@ -1513,6 +1548,95 @@ const Sources = (() => {
       if (rejected && nearMiss.length) Log.info('snappshop', U.toFa(rejected) + ' نتیجه رد شد؛ نمونه: «' + nearMiss[0].title + '» · ' + nearMiss[0].reason);
       return marketResult(offers, tried, rejected, freeSearch ? [] : nearMiss,
         freeSearch ? `قیمت‌های اسنپ‌شاپ · ${city.label}` : offers.length ? `قیمت اسنپ‌شاپ · ${city.label}` : `برای این شهر (${city.label}) نتیجهٔ همسان با برند و کد مدل پیدا نشد`);
+    }
+  };
+
+  const digikalaShop = {
+    id: 'digikala_shop', label: 'دیجی‌کالا‌شاپ', icon: 'digikalaShop', kind: 'offers', implemented: true, hosts: ['api.digikala.com', 'www.digikala.com'],
+    note: 'جست‌وجوی مستقیم دیجی‌کالا و بررسی عنوان، مدل و قیمت هر پیشنهاد',
+    parseSearch(json) {
+      const widgets = json?.data?.widgets;
+      if (!Array.isArray(widgets)) throw new Error('ساختار پاسخ جست‌وجوی دیجی‌کالا شناخته نشد');
+      const listing = widgets.find(widget => widget?.type === 'vertical_product_listing');
+      const items = listing?.data?.widgets;
+      if (!Array.isArray(items)) throw new Error('فهرست کالا در پاسخ جست‌وجوی دیجی‌کالا پیدا نشد');
+      return items.filter(widget => widget?.type === 'product').map(widget => widget.data).filter(Boolean);
+    },
+    async search(query) {
+      const encoded = encodeURIComponent(query);
+      return digikalaShop.parseSearch(await Net.json(`${DIGIKALA_SHOP_API}?q=${encoded}&page=1`, {
+        referer: `https://www.digikala.com/search/?q=${encoded}`, timeout: 18000, anonymous: true,
+        headers: { 'x-web-client': 'desktop', 'x-web-client-id': 'web' }
+      }));
+    },
+    async fetch(prod, { query, freeSearch = false } = {}) {
+      const tried = [], offers = [], nearMiss = []; let rejected = 0;
+      const queries = query ? [String(query).trim()].filter(Boolean) : searchTerms(prod).slice(0, 2);
+      for (const q of queries) {
+        tried.push(q);
+        const rows = await digikalaShop.search(q);
+        for (const product of rows) {
+          const variant = product.default_variant || {};
+          if (product.status !== 'marketable' || product.properties?.is_ad === true) continue;
+          const title = String(product.title_fa || '').trim(), id = String(product.id || '').trim();
+          const rawUri = String(product.url?.uri || '').trim();
+          const link = rawUri.startsWith('/') ? `https://www.digikala.com${rawUri}` : rawUri;
+          const price = variant.price?.selling_price;
+          const detailsRow = { ...product, ...variant, warranty: variant.warranty };
+          const offer = mapMarketOffer(prod, product, {
+            sourceId: 'digikala_shop', title, price, priceFactor: 0.1,
+            seller: variant.seller?.title || 'دیجی‌کالا', sellerUrl: link || (id ? `https://www.digikala.com/product/dkp-${encodeURIComponent(id)}/` : ''),
+            allowedHosts: ['digikala.com'], dataSource: 'digikala:discovery/search', freeSearch, query: q, detailRow: detailsRow,
+            offerDetails: { stockInfo: ['موجود'] }
+          });
+          if (offer) offers.push(offer);
+          else { rejected++; if (!freeSearch && title && nearMiss.length < 3) nearMiss.push({ title, reason: marketMatchReason(prod, title) }); }
+        }
+      }
+      return marketResult(offers, tried, rejected, freeSearch ? [] : nearMiss,
+        freeSearch && !offers.length ? `در دیجی‌کالا نتیجه‌ای برای «${query}» پیدا نشد` : 'قیمت مستقیم دیجی‌کالا');
+    }
+  };
+
+  const tapsiShop = {
+    id: 'tapsi_shop', label: 'تپسی‌شاپ', icon: 'tapsiShop', kind: 'offers', implemented: true, hosts: ['qcommercegw.tapsi.shop'],
+    note: 'جست‌وجوی عمومی تپسی‌شاپ؛ هزینه و موجودی فقط در صورت اعلام منبع',
+    async search(query) {
+      const headers = { 'client-name': 'qcommerce.tapsi.shop', 'client-version': '1.17.2', 'Content-Type': 'application/json-patch+json' };
+      const body = { pageSize: 72, pageNumber: 1, searchOption: 3, term: query, finalExpressDeterminations: [], acceptableConditionTypes: [], collectionId: null,
+        storeId: null, attributeFilters: [], canDeliverInPerson: false, isPurchaseCouponOnly: false };
+      const response = await Net.json(TAPSI_SEARCH_API, { method: 'POST', body: JSON.stringify(body), timeout: 18000, headers, anonymous: true });
+      const items = response?.data?.searchResult?.items;
+      if (!Array.isArray(items)) throw new Error('ساختار پاسخ جست‌وجوی تپسی‌شاپ شناخته نشد');
+      return items;
+    },
+    async fetch(prod, { query, freeSearch = false } = {}) {
+      const tried = [], offers = [], nearMiss = []; let rejected = 0;
+      const queries = query ? [String(query).trim()].filter(Boolean) : searchTerms(prod).slice(0, 2);
+      for (const q of queries) {
+        tried.push(q);
+        const rows = await tapsiShop.search(q);
+        for (const item of rows) {
+          const product = item?.product || {}, store = item?.store || {};
+          if (product.availability === false || product.isAvailable === false) continue;
+          const title = String(product.name || '').trim(), hsin = String(product.hsin || '').trim(), slug = String(product.slug || '').trim();
+          const link = hsin && slug ? `https://tapsi.shop/product/${encodeURIComponent(hsin)}/${encodeURIComponent(slug)}` : '';
+          const deliveryBadges = [...new Set([product.deliveryBadge?.expressText, product.deliveryBadge?.shippingText,
+            product.shippingByVendorBadge?.title, item?.shippingByVendorBadge?.title].map(value => String(value || '').trim()).filter(Boolean))];
+          const offer = mapMarketOffer(prod, product, {
+            sourceId: 'tapsi_shop', title, price: product.finalPrice, seller: store.name || 'تپسی‌شاپ', sellerUrl: link,
+            allowedHosts: ['tapsi.shop'], dataSource: 'tapsi:SearchView', freeSearch, query: q,
+            detailRow: { ...item, ...product }, offerDetails: {
+              shippingInfo: deliveryBadges.map(value => `روش اعلام‌شدهٔ تپسی‌شاپ: ${value}`),
+              stockInfo: product.availability === true || product.isAvailable === true ? ['موجود'] : []
+            }
+          });
+          if (offer) offers.push(offer);
+          else { rejected++; if (!freeSearch && title && nearMiss.length < 3) nearMiss.push({ title, reason: marketMatchReason(prod, title) }); }
+        }
+      }
+      return marketResult(offers, tried, rejected, freeSearch ? [] : nearMiss,
+        freeSearch && !offers.length ? `در تپسی‌شاپ نتیجه‌ای برای «${query}» پیدا نشد` : 'قیمت‌های جست‌وجوی تپسی‌شاپ');
     }
   };
 
@@ -1573,8 +1697,8 @@ const Sources = (() => {
     }
   };
 
-  const registry = { torob, emalls, basalam, snappshop };
-  return { registry, torob, emalls, basalam, snappshop, dk };
+  const registry = { torob, emalls, basalam, snappshop, digikala_shop: digikalaShop, tapsi_shop: tapsiShop };
+  return { registry, torob, emalls, basalam, snappshop, digikalaShop, tapsiShop, dk };
 })();
 
 
@@ -2061,7 +2185,15 @@ const Exporter = (() => {
     for (const x of (p?.local || [])) rows.push([key, p?.title || '', new Date(x.t).toISOString(), x.p, 'local', x.src || 'local']);
     return rows.map(r => r.map(q).join(',')).join('\n');
   }
-  const jsonAll = extra => JSON.stringify({ app: 'تخفیف‌سنج 15.2.53', exportedAt: new Date().toISOString(), db: Store.get(), ...extra }, null, 2);
+  const jsonAll = extra => JSON.stringify({ app: 'تخفیف‌سنج 15.2.54', exportedAt: new Date().toISOString(), db: Store.get(), ...extra }, null, 2);
+  function matchFeedbackJson() {
+    const seen = new Set(), samples = (Array.isArray(Store.get().matchFeedback) ? Store.get().matchFeedback : [])
+      .filter(item => item && (item.verdict === 'correct' || item.verdict === 'wrong'))
+      .map(item => ({ sourceId: String(item.sourceId || '').slice(0, 40), sourceTitle: String(item.productTitle || '').slice(0, 300), candidateTitle: String(item.candidateTitle || '').slice(0, 300), verdict: item.verdict }))
+      .filter(item => item.sourceId && item.sourceTitle && item.candidateTitle)
+      .filter(item => { const key = JSON.stringify(item); if (seen.has(key)) return false; seen.add(key); return true; });
+    return JSON.stringify({ schemaVersion: 1, samples }, null, 2);
+  }
   function parseCsv(text) {
     const out = []; const lines = String(text || '').replace(/^\uFEFF/, '').split(/\r?\n/).filter(Boolean); if (!lines.length) return out;
     const head = lines[0].toLowerCase().split(',').map(s => s.trim().replace(/"/g, ''));
@@ -2083,12 +2215,13 @@ const Exporter = (() => {
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\uFEFF' + text], { type: (mime || 'text/csv') + ';charset=utf-8' }));
     a.download = name; document.documentElement.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
   }
-  return { csvFor, jsonAll, parseCsv, importLocal, download };
+  return { csvFor, jsonAll, matchFeedbackJson, parseCsv, importLocal, download };
 })();
 
 
 // ---- 12-icons.js ----
 /* Solar Icon Set by 480 Design, licensed CC BY 4.0: https://github.com/480-Design/Solar-Icon-Set */
+/* Marketplace favicon sources and trademark notice: docs/ASSET_SOURCES_FA.md */
 const SolarIcons = {
   toman: "<path fill=\"currentColor\" d=\"M1.14878 6.91843C1.44428 6.91843 1.70285 6.87142 1.92447 6.77739C2.15282 6.68337 2.34422 6.55577 2.49869 6.39458C2.65316 6.2334 2.77069 6.04535 2.85128 5.83044C2.93187 5.62224 2.97888 5.40062 2.99231 5.16556H1.98492C1.6424 5.16556 1.36033 5.12862 1.1387 5.05474C0.917077 4.98087 0.742461 4.87341 0.614858 4.73238C0.487254 4.59134 0.396588 4.42344 0.34286 4.22868C0.295849 4.0272 0.272343 3.80221 0.272343 3.55372C0.272343 3.29852 0.309281 3.05674 0.383156 2.8284C0.457032 2.60005 0.564488 2.39857 0.705523 2.22396C0.846559 2.04934 1.02117 1.91167 1.22937 1.81093C1.44428 1.70347 1.68941 1.64974 1.96477 1.64974C2.1864 1.64974 2.39795 1.68668 2.59943 1.76056C2.80091 1.83443 2.97888 1.95196 3.13335 2.11315C3.28782 2.26761 3.40871 2.47245 3.49601 2.72766C3.59004 2.97615 3.63705 3.27837 3.63705 3.63431V4.47045H4.60415C4.68474 4.47045 4.73847 4.50068 4.76533 4.56112C4.79891 4.61485 4.8157 4.6988 4.8157 4.81297C4.8157 4.93386 4.79891 5.02452 4.76533 5.08497C4.73847 5.13869 4.68474 5.16556 4.60415 5.16556H3.6169C3.60347 5.49464 3.53631 5.80693 3.41542 6.10244C3.30125 6.39794 3.14007 6.65651 2.93187 6.87813C2.72368 7.09976 2.47518 7.27438 2.1864 7.40198C1.89761 7.5363 1.57188 7.60346 1.20922 7.60346H0.141381L0.0809373 6.91843H1.14878ZM0.896929 3.51343C0.896929 3.68133 0.913719 3.82572 0.947299 3.94661C0.987594 4.0675 1.0514 4.16823 1.1387 4.24883C1.23273 4.3227 1.35697 4.37979 1.51144 4.42008C1.66591 4.45366 1.86067 4.47045 2.09573 4.47045H3.00239V3.71491C3.00239 3.21792 2.90501 2.86198 2.71024 2.64707C2.51548 2.43215 2.24684 2.3247 1.90433 2.3247C1.58196 2.3247 1.33347 2.43215 1.15885 2.64707C0.984237 2.86198 0.896929 3.15076 0.896929 3.51343ZM6.26895 4.47045C6.35626 4.47045 6.41335 4.50068 6.44021 4.56112C6.47379 4.61485 6.49058 4.6988 6.49058 4.81297C6.49058 4.93386 6.47379 5.02452 6.44021 5.08497C6.41335 5.13869 6.35626 5.16556 6.26895 5.16556H4.60675C4.51944 5.16556 4.46235 5.13869 4.43549 5.08497C4.40191 5.03124 4.38512 4.94729 4.38512 4.83312C4.38512 4.71223 4.40191 4.62156 4.43549 4.56112C4.46235 4.50068 4.51944 4.47045 4.60675 4.47045H6.26895ZM7.93155 4.47045C8.01886 4.47045 8.07594 4.50068 8.10281 4.56112C8.13639 4.61485 8.15318 4.6988 8.15318 4.81297C8.15318 4.93386 8.13639 5.02452 8.10281 5.08497C8.07594 5.13869 8.01886 5.16556 7.93155 5.16556H6.26935C6.18204 5.16556 6.12495 5.13869 6.09809 5.08497C6.06451 5.03124 6.04772 4.94729 6.04772 4.83312C6.04772 4.71223 6.06451 4.62156 6.09809 4.56112C6.12495 4.50068 6.18204 4.47045 6.26935 4.47045H7.93155ZM9.59415 4.47045C9.68146 4.47045 9.73854 4.50068 9.76541 4.56112C9.79899 4.61485 9.81578 4.6988 9.81578 4.81297C9.81578 4.93386 9.79899 5.02452 9.76541 5.08497C9.73854 5.13869 9.68146 5.16556 9.59415 5.16556H7.93194C7.84464 5.16556 7.78755 5.13869 7.76069 5.08497C7.72711 5.03124 7.71032 4.94729 7.71032 4.83312C7.71032 4.71223 7.72711 4.62156 7.76069 4.56112C7.78755 4.50068 7.84464 4.47045 7.93194 4.47045H9.59415ZM11.2567 4.47045C11.3441 4.47045 11.4011 4.50068 11.428 4.56112C11.4616 4.61485 11.4784 4.6988 11.4784 4.81297C11.4784 4.93386 11.4616 5.02452 11.428 5.08497C11.4011 5.13869 11.3441 5.16556 11.2567 5.16556H9.59454C9.50723 5.16556 9.45015 5.13869 9.42328 5.08497C9.3897 5.03124 9.37291 4.94729 9.37291 4.83312C9.37291 4.71223 9.3897 4.62156 9.42328 4.56112C9.45015 4.50068 9.50723 4.47045 9.59454 4.47045H11.2567ZM12.1638 4.47045C12.4257 4.47045 12.6339 4.39994 12.7884 4.2589C12.9496 4.11787 13.0302 3.9231 13.0302 3.67461V2.2844H13.685V3.67461C13.685 4.15144 13.5506 4.52082 13.282 4.78275C13.0201 5.03795 12.6608 5.16556 12.2041 5.16556H11.2571C11.1698 5.16556 11.1127 5.13869 11.0859 5.08497C11.0523 5.03124 11.0355 4.94729 11.0355 4.83312C11.0355 4.71223 11.0523 4.62156 11.0859 4.56112C11.1127 4.50068 11.1698 4.47045 11.2571 4.47045H12.1638ZM13.7857 0.994934H12.9798V0.279683H13.7857V0.994934ZM12.5063 0.994934H11.7004V0.279683H12.5063V0.994934ZM5.64177 12.9641C5.64177 13.3267 5.58468 13.6659 5.47051 13.9815C5.35634 14.3039 5.1918 14.5826 4.97689 14.8177C4.76198 15.0595 4.50005 15.2509 4.19112 15.3919C3.8889 15.5329 3.54638 15.6035 3.16357 15.6035H2.56921C1.81702 15.6035 1.23273 15.3718 0.816337 14.9084C0.399946 14.445 0.191751 13.8103 0.191751 13.0044V11.2414H0.836485V12.9842C0.836485 13.273 0.870065 13.5349 0.937225 13.77C1.0111 14.0051 1.12191 14.2065 1.26967 14.3744C1.42413 14.549 1.61554 14.6834 1.84388 14.7774C2.07223 14.8714 2.34758 14.9184 2.66995 14.9184H3.1132C3.42885 14.9184 3.70421 14.8647 3.93927 14.7572C4.17433 14.6565 4.36909 14.5188 4.52356 14.3442C4.68474 14.1696 4.80227 13.9648 4.87615 13.7297C4.95674 13.4946 4.99703 13.2495 4.99703 12.9943V10.2844H5.64177V12.9641ZM3.21394 10.0628H2.36773V9.32738H3.21394V10.0628ZM8.24526 13.1656C8.07064 13.1656 7.90274 13.1421 7.74156 13.095C7.58038 13.0413 7.43598 12.954 7.30838 12.8331C7.18749 12.7122 7.09011 12.5544 7.01624 12.3596C6.94236 12.1582 6.90542 11.9097 6.90542 11.6142V6.9197H7.56023V11.4933C7.56023 11.7754 7.62067 12.0104 7.74156 12.1985C7.86916 12.3798 8.074 12.4705 8.35607 12.4705H8.52733C8.67508 12.4705 8.74896 12.5846 8.74896 12.813C8.74896 13.048 8.67508 13.1656 8.52733 13.1656H8.24526ZM8.69324 12.4705C8.95516 12.4705 9.15328 12.4067 9.2876 12.279C9.42192 12.1514 9.48908 11.9802 9.48908 11.7653V11.3825C9.48908 10.7982 9.63683 10.3415 9.93233 10.0124C10.2346 9.68332 10.6509 9.51878 11.1815 9.51878C11.4569 9.51878 11.6986 9.56243 11.9068 9.64974C12.115 9.73705 12.2863 9.8613 12.4206 10.0225C12.5616 10.1837 12.6657 10.3751 12.7329 10.5967C12.8001 10.8183 12.8336 11.0635 12.8336 11.3321C12.8336 11.9097 12.6825 12.3596 12.3803 12.682C12.0781 13.0044 11.6651 13.1656 11.1412 13.1656C10.8726 13.1656 10.614 13.1152 10.3655 13.0144C10.117 12.907 9.92226 12.7189 9.78123 12.4503C9.72078 12.6048 9.64691 12.729 9.5596 12.823C9.47229 12.9171 9.38162 12.9909 9.2876 13.0447C9.19358 13.0917 9.09284 13.1253 8.98538 13.1454C8.88464 13.1588 8.78726 13.1656 8.69324 13.1656H8.53205C8.44475 13.1656 8.38766 13.1387 8.3608 13.085C8.32722 13.0312 8.31043 12.9473 8.31043 12.8331C8.31043 12.7122 8.32722 12.6216 8.3608 12.5611C8.38766 12.5007 8.44475 12.4705 8.53205 12.4705H8.69324ZM12.1889 11.3925C12.1889 11.0433 12.1117 10.7612 11.9572 10.5463C11.8027 10.3247 11.5375 10.2139 11.1614 10.2139C10.4629 10.2139 10.1137 10.6202 10.1137 11.4328C10.1137 11.7754 10.2077 12.0339 10.3957 12.2085C10.5905 12.3831 10.839 12.4705 11.1412 12.4705C11.4837 12.4705 11.7423 12.3764 11.9169 12.1884C12.0982 12.0003 12.1889 11.7351 12.1889 11.3925Z\"/>",
   clipboardCopy: "<g fill='none' stroke='currentColor' stroke-linecap='round' stroke-width='1.5'><path d='M16 4C18.175 4.014 19.353 4.11 20.121 4.879C21 5.758 21 7.172 21 10V16C21 18.829 21 20.243 20.121 21.121C19.243 22 17.828 22 15 22H9C6.172 22 4.757 22 3.879 21.121C3 20.243 3 18.829 3 16V10C3 7.172 3 5.758 3.879 4.879C4.647 4.11 5.825 4.014 8 4'/><path d='M9.5 6H14.5C15.328 6 16 5.328 16 4.5V3.5C16 2.672 15.328 2 14.5 2H9.5C8.672 2 8 2.672 8 3.5V4.5C8 5.328 8.672 6 9.5 6Z'/><path stroke-linejoin='round' d='M15 14H9M11.5 11.5L9 14L11.5 16.5'/></g>",
@@ -2133,6 +2266,8 @@ const ProviderLogoData = Object.freeze({
   basalam: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAADvElEQVR42sWXT2wbRRjFfzu768Q2jruOHXCLkAW0RCQFGhUXOBGLqBfEXympRDlUgBAS5MApRYQCPTQXKhSBKLRwQCBapVI4pEWVwBWIRgVUrEKqtolAQUDNXxmTNnHteJdDJk5MdtdrE+CdRjvfznvzzcw3bxQ8IpsywsDdQDewCUgAYdmdB6aBDHAcGIunc3kv4yoeiDcAO4E+wO9R7xxwEBiKp3OTDQnIpowAsBvoBzQawzwwDAzG07lZzwKyKWM9MAp0sDo4A9wfT+emagrIpowu4BgQZXXxG7A1ns59ufyjsJn5CnKlOYCi+7zRCIEIR+x6osAxybFSgFzz0b+Tq21XE3vva6JvnUS0RGryr3lmP22HJ/H39DmJGJVcKzKw227Nm7sfQLQYqGsTBO7Z4T75kEHznfeBEFzxyLNOYR2Sa0mAPGr9trs02FJpa9dtdD/TgSAoC9tKja1DhAyn0H7JWcnAgNNRm586XWmbM7mqPv36jVUCy79ewMz9AoBVKmIVLjkJ0GRtQcgKt80psjD+AcXMJ1iFWeaOvF35Hnr8BVpf/5jogRMogZBUaDKz7zmYLzH7/n6sUtEtYX3ZlBFWsinjIeAd99wqKHoTVrFQ+dT6Whp9wy0A/LHrYQqfHlkK1321yBexXcja7g7LqiIHKJ3PLC1F523V4d7IAbqFvFjqRmnis0rb17ml0eK0SchbrW4UzywJ0NbfjNLkb2SYhFh2pdaFcvY7zN9/WlhzTUdv72pkmLBoKHGqhhpby/z3U/94GTRpJiJefwg9totg71MgqrXrHQ0JyAvpZDwjcO+jK8gXBCRBqTuh00LaKM+4+O5LWMXLmBfzlC9MUzqf4fIXaYqff4hoMeoVkPFWiP49bBfAmPRwqwKxJkb0zXHaRs6i39BVyzeOCeleD60GuaL7CO/ch5ZoR0SuxN/T6xZ+MJ7O5Rd3zR5pIN2PTKKdpuRdtptNveoajKHDNG2Wld0sM/fRiJtZHVo8hsTTuclsyhgGnnb6Q7/xVlpfPgqqSvnHbymcOEo5O43iD+Lr3IIv2YOi6ZX4mTeep3T2lNNww4t2fbkHGAS2OjlhYcRAVRdmu+5agr1P2g9tmswceJFLI6+6OeRBW1csDeO4rSNWFIIPPkGwrx8RabPP6zcT/PnKAMWvxt2c8R3L7Xn9tlzT8d10O3r7ZtRoHMwy5Z9/oHTuFMWJk2BZddny//1hYls7ZWAS2OvldNR4mu0Fknbk9TxOB6RvrOdxegjY0/Dj9L96nv8FWAEu9vkyA6MAAAAASUVORK5CYII=",
   snappshop: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAABe0lEQVR42mPcwrDuP8MAAiaGAQajDhh1AAtFrmdnYnB7683AzI0w5vG8hwyXks/RJwQErYVRLGdgYGB4vesl/aJA1E0Mhf//33+GN3tf088BIq6oDvh47gPD7ze/6OMANlE2Bj4DfhSxN7tf0S8XiLiIMTAyMaLFPz0dgBb8f778Yfhw7B2dHMDIwCCK5oB3B98w/Pv1jz4O4NHiZeCQ4UQNfjLin2wHoPue3ARItgPQ4//r7S8MX65/po8DmNiZGITtReD8X29/QYre/3SqCxiZGBlOehyDlHx//jN8vvSR4e+3v/SrjP5+/8vw/sjbgasNJYKkGJQr1BjYRNkZ3u59xXC9/CrD77e/6OMAUQ8xBqPVZvASkCtZgYFHk5fhmM0hstMASYlQLlURo/gVtBJm4NXlo0+LiJEVu3ImVib6OODp0kcYYp+vfGL4dOEjfRzwfOVThis5Fxl+PP7O8O/nP4ZXW18wnPY5zvD/L/l9G8bRntGoA0a8AwD4cHddERDDRQAAAABJRU5ErkJggg=="
 });
+
+const ExtraProviderLogoData = Object.freeze({"digikalaShop":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAYAAABXAvmHAAADsElEQVR4nOWaW4hUdRzHP//fOTNzzuzO7OzqShlFgdZLrinFYllJLGgmBl20Cy4rRUl3qiWrxyihoIIUofChB32rwKJS6sE7FcpI9lCUT1HQ6tpeprmcmfOP/39xwdwZZ8fd8k+fx3P5z/f7uxz+Z85PAZy5ekUuqvj3iFZPKMUitE5yCaIUZa3VcS1slZTe3XXyqxFlxMdl/00F/RpSuEFJK7VDlfxXfBN53y3xhkBp/UgcVA+JKRvHxJ8lEM0msTXvKkovlku1YZtBmSzgOILjCI4jOI7gOILjCI4jOI7gOILjCP8LA76HXHMFKpj9bZMKUva38LwZMpDwSd7XR8fe7QRPP4hKJWdVfDjYT8eX20jefbsN3IXwG54NUwT9awgHB1DpgPCpByDWlD74GD06PoPSQeUyBJvuJ3jsXhv9ti3PojoylHd9AeVKCxlI+AQb1hC+0G/FTx57ch3h5o2o9vTMic+2E776KMHjE+LtsUya9EsDpB5a1TATdQ3I3Byp9SvPE2rSHAyspf3D1/B6FqLC1l/mVDrAv+E6MjtfJ3h49XnlaYyl1q9C5uSmX0J6tEB0+Djegitt5P9JYlkPmZ1bqHy2n2jvEarfnkAXis0Jz6TxexeRXHkzydXLUZ3ZqTVUIqJDefRYof5apy/v03VPzs3R/vaLJPp666uJY/TIOPFvQ0T7jhLtP0r1+5/RI2O2XywiqM4M/vULSKy4kcStS5H53TbCiKq7dOXzgxQG30GfGZ1an6Lc0IC9KAxo27qZxB03Nf8E0tpGzWTRrtHRPlGKSjV3e6lCtOcwhefeQjdo4KYMnPOE2LgWlWljNtEj45R2fELp/Y8mA3DRBuzFYQp/WQ/pN57Bu+oyZoPayV/56+X3qH53wmbhgpqmY2Dyps4s4fMbbPPJvC7wLnI3Uq0R/zFM5dN9FN/dNdE7zWppxYDF9yYasq+XxPIleD3XTnuboUtlqvmfqB44RuXrb6j98AvU4mmt0bqBs3ge0pVFze8medtS/FuW4C9eiMpm7J825yrWtr6r+R+JDuaJDhwj/n1o4gkzTeEzZ2AqRKHmdCLzOlFtoVGOLpRsmehTf1ojM4VSlBvvhVoh1uihYWpDw/wbCI4jOI7gOILjCI4jOI7gOILjCI4jOI7gOGI2RDiK1hTFzB7gKBryYgYnzOwB7lH0td4mZurDDE44ZqIIantUbdtj35tOd92ZjYPqXWb2wHy+N1/A/2uFU2Fq3pSNibwR331q99jfoHZDiq1ghVcAAAAASUVORK5CYII=","tapsiShop":"data:image/png;base64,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"});
 
 
 // ---- 13-ui.js ----
@@ -2363,6 +2498,7 @@ details.card summary{cursor:pointer;list-style:none}details.card summary::-webki
 .offer-seller-group{flex:1 1 auto}.offer-seller-group>b{font-size:12px}.offer-diff{font-size:10.5px;white-space:nowrap}
 .offer-link{display:grid;place-items:center;flex:0 0 32px;width:32px;height:32px;border:1px solid var(--line);border-radius:9px;color:var(--acc2);text-decoration:none}
 .offer-link .icon{width:16px;height:16px}.offer-price{flex:0 0 auto;text-align:left;font-size:15px;font-weight:800;white-space:nowrap}
+.offer-total-cost{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:7px;padding-top:6px;border-top:1px solid var(--line);color:var(--mut);font-size:10px}.offer-total-cost-label{display:inline-flex;align-items:center;gap:4px}.offer-total-cost .money{color:var(--ink);font-size:12px;font-weight:800}
 .offer-source{display:inline-flex;align-items:center;gap:5px;color:var(--mut);font-size:10px}.offer-source .brand-logo{width:15px;height:15px}
 .offer-source-score .match-score{font-size:10px}
 .offer-feedback{display:flex;align-items:center;gap:5px;margin-top:2px;padding-top:6px;border-top:1px solid var(--line)}
@@ -2378,6 +2514,7 @@ details.card summary{cursor:pointer;list-style:none}details.card summary::-webki
 .user-rejected-copy b{font-size:11px}
 .user-rejected-copy small{color:var(--mut);font-size:10px}
 .match-feedback-settings{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.match-feedback-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-end}
 .match-feedback-copy{display:grid;gap:4px;min-width:0}
 .match-feedback-copy small{color:var(--mut);font-size:10px;line-height:1.5}
 .free-search-product-title{padding-block-end:5px;border-bottom:1px solid var(--line);font-size:11px;line-height:1.55;font-weight:700;overflow-wrap:anywhere;color:var(--ink)}
@@ -2434,7 +2571,8 @@ svg text{font-family:inherit}
   const ICON_VIEWBOXES = { toman: '0 0 14 16' };
   const icon = (name, size = 16, extraClass = '') => {
     const classes = `icon${extraClass ? ' ' + extraClass : ''}`;
-    if (ProviderLogoData[name]) return `<img class="${classes} brand-logo" width="${size}" height="${size}" src="${ProviderLogoData[name]}" alt="" aria-hidden="true">`;
+    const logo = ProviderLogoData[name] || ExtraProviderLogoData[name];
+    if (logo) return `<img class="${classes} brand-logo" width="${size}" height="${size}" src="${logo}" alt="" aria-hidden="true">`;
     return `<svg class="${classes}" width="${size}" height="${size}" viewBox="${ICON_VIEWBOXES[name] || '0 0 24 24'}" aria-hidden="true" focusable="false">${ICONS[name] || ''}</svg>`;
   };
   const money = (value, size = 16) => {
@@ -2462,6 +2600,11 @@ svg text{font-family:inherit}
   const offerInfoTag = (label, iconName, values) => {
     const items = [...new Set((Array.isArray(values) ? values : []).map(value => String(value || '').trim()).filter(Boolean))];
     return items.length ? `<details class="offer-info"><summary class="chip" title="نمایش جزئیات ${label}">${icon(iconName, 13)}${label}</summary><span class="offer-info-body">${items.map(U.esc).join('<br>')}</span></details>` : '';
+  };
+  const offerShippingCostTag = offer => {
+    if (typeof offer?.shippingCost !== 'number' || !Number.isFinite(offer.shippingCost) || offer.shippingCost < 0) return '';
+    const details = offer.shippingCost === 0 ? 'ارسال رایگان' : `هزینهٔ اعلام‌شده: ${money(offer.shippingCost, 12)}`;
+    return `<details class="offer-info"><summary class="chip" title="نمایش هزینهٔ ارسال">${icon('bag', 13)}هزینهٔ ارسال</summary><span class="offer-info-body">${details}</span></details>`;
   };
   const matchPercent = offer => offer?.matchConfidence == null || !Number.isFinite(Number(offer.matchConfidence))
     ? ''
@@ -2589,13 +2732,15 @@ svg text{font-family:inherit}
         const pct = matchPercent(o), source = Sources.registry[o.sourceId], checked = new Date(o.ts).toLocaleTimeString('fa-IR');
         const evidence = !S.freeSearch ? Match.evidence(p.title, o.matchTitle, { brandAliases: p.brandAliases || [], variantTitle: p.variantTitle || '' }) : [];
         const evidenceDetails = evidence.length ? `<details class="offer-match-evidence"><summary title="جزئیات تطبیق" aria-label="جزئیات تطبیق">${icon('tag', 13)}</summary><div class="offer-match-evidence-body">${evidence.map(row => `<div><b>${U.esc(row.label)}:</b> ${U.esc(row.value)}</div>`).join('')}</div></details>` : '';
-        const infoTags = [offerInfoTag('روش ارسال', 'bag', o.shippingInfo), offerInfoTag('گارانتی', 'shield', o.warrantyInfo)].filter(Boolean).join('') + offerFeedbackControls(o);
+        const infoTags = [offerInfoTag('روش ارسال', 'bag', o.shippingInfo), offerShippingCostTag(o), offerInfoTag('گارانتی', 'shield', o.warrantyInfo), offerInfoTag('موجودی', 'check', o.stockInfo), offerInfoTag('شهر', 'pin', o.cityInfo)].filter(Boolean).join('') + offerFeedbackControls(o);
+        const deliveredTotal = typeof o.shippingCost === 'number' && Number.isFinite(o.shippingCost) && o.shippingCost >= 0
+          ? `<div class="offer-total-cost"><span class="offer-total-cost-label">${icon('bag', 12)}جمع با ارسال</span><strong>${money(o.price + o.shippingCost, 12)}</strong></div>` : '';
         const lowPrice = !S.freeSearch && comparableMedian && o.matchLevel !== 'low' && o.price <= comparableMedian * .65;
         const priceSignal = lowPrice ? `<span class="chip warn" title="${U.toFa(Math.round((1 - o.price / comparableMedian) * 100))}٪ پایین‌تر از میانهٔ قیمت‌های همسان؛ شرایط فروش و موجودی را بررسی کنید.">قیمت غیرمعمول</span>` : '';
         const offerLink = o.sellerUrl ? `<a class="offer-link" href="${U.esc(o.sellerUrl)}" target="_blank" rel="noopener noreferrer" title="بازکردن صفحهٔ فروشنده" aria-label="بازکردن صفحهٔ فروشنده">${icon('link')}</a>` : '';
         const productTitle = S.freeSearch ? `<div class="free-search-product-title">${U.esc(o.matchTitle || S.searchQuery)}</div>` : '';
         const bestBadge = !S.freeSearch && o.price === bestPrice && o.matchLevel !== 'low' ? '<span class="chip good">ارزان‌ترین</span>' : '';
-        h += `<article class="card offer ${bestBadge ? 'best' : ''}">${productTitle}<div class="offer-top-row"><div class="offer-seller-group"><b>${U.esc(o.seller)}</b>${bestBadge}<span class="offer-diff">${dd}</span>${priceSignal}${infoTags}</div>${offerLink}</div><div class="offer-bottom-row"><div class="offer-source-score"><span class="offer-source">${icon(source?.icon || 'global', 15)}<span>${U.esc(source?.label || o.sourceId)} · ${checked}</span></span>${pct ? `<span class="chip ${tone} match-score" title="${pct}" aria-label="${pct}">${pct}</span>` : ''}${evidenceDetails}</div><strong class="offer-price">${money(o.price, 14)}</strong></div></article>`;
+        h += `<article class="card offer ${bestBadge ? 'best' : ''}">${productTitle}<div class="offer-top-row"><div class="offer-seller-group"><b>${U.esc(o.seller)}</b>${bestBadge}<span class="offer-diff">${dd}</span>${priceSignal}${infoTags}</div>${offerLink}</div><div class="offer-bottom-row"><div class="offer-source-score"><span class="offer-source">${icon(source?.icon || 'global', 15)}<span>${U.esc(source?.label || o.sourceId)} · ${checked}</span></span>${pct ? `<span class="chip ${tone} match-score" title="${pct}" aria-label="${pct}">${pct}</span>` : ''}${evidenceDetails}</div><strong class="offer-price">${money(o.price, 14)}</strong></div>${deliveredTotal}</article>`;
       }
       if (offers.length > 5) h += `<div class="btns"><button class="btn sec" data-act="toggleAll">${S.showAll ? 'نمایش کمتر' : 'نمایش همهٔ ' + U.toFa(offers.length) + ' مورد'}</button></div>`;
     } else if (!S.running && sourceErrors.length) {
@@ -2763,7 +2908,7 @@ svg text{font-family:inherit}
     const diagnostics = `<div class="diagnostics-option"><div class="diagnostics-option-copy">${icon('bug')}<div><b>گزارش و عیب‌یابی</b><small>نسخهٔ افزونه، رویدادها و خطاهای اخیر</small></div></div><button type="button" class="btn sec icon-btn diagnostics-open" data-tab="log" aria-controls="body" title="بازکردن گزارش و عیب‌یابی">${iconText('bug', 'بازکردن')}</button></div>`;
     h += settingsSection('عیب‌یابی', 'bug', diagnostics);
     const feedbackCount = Array.isArray(Store.get().matchFeedback) ? Store.get().matchFeedback.length : 0;
-    const feedbackSettings = '<div class="match-feedback-settings"><div class="match-feedback-copy"><b>بازخوردهای تطبیق · ' + U.toFa(feedbackCount) + ' نمونه</b><small>با دکمه‌های درست/اشتباه روی پیشنهادها، نتیجه‌ها برای همان کالا شخصی‌تر می‌شوند. داده‌ها فقط روی این دستگاه می‌مانند و به سرور ارسال نمی‌شوند.</small></div><button type="button" class="btn sec icon-btn" data-act="clearMatchFeedback" title="پاک‌کردن نمونه‌های بازخورد" ' + (feedbackCount ? '' : 'disabled') + '>' + iconText('trash', 'پاک‌کردن') + '</button></div>';
+    const feedbackSettings = '<div class="match-feedback-settings"><div class="match-feedback-copy"><b>بازخوردهای تطبیق · ' + U.toFa(feedbackCount) + ' نمونه</b><small>بازخورد فقط با کلیک شما ذخیره می‌شود. خروجی آموزشی شامل منبع و عنوان‌های کالا است؛ لینک، شناسه و قیمت در آن نیست.</small></div><div class="match-feedback-actions"><button type="button" class="btn sec icon-btn" data-act="exportMatchFeedback" title="خروجی نمونه‌های آموزشی" ' + (feedbackCount ? '' : 'disabled') + '>' + iconText('download', 'خروجی نمونه‌ها') + '</button><button type="button" class="btn sec icon-btn" data-act="clearMatchFeedback" title="پاک‌کردن نمونه‌های بازخورد" ' + (feedbackCount ? '' : 'disabled') + '>' + iconText('trash', 'پاک‌کردن') + '</button></div></div>';
     h += settingsSection('یادگیری تطبیق', 'check', feedbackSettings);
     const dataActions = `<div class="btns"><button class="btn sec icon-btn" data-act="expCsv">${iconText('download', 'خروجی CSV')}</button><button class="btn sec icon-btn" data-act="expJson">${iconText('download', 'خروجی JSON')}</button><button class="btn sec icon-btn" data-act="impCsv">${iconText('upload', 'ورود CSV')}</button><button class="btn bad icon-btn" data-act="clearProd" title="پاک‌کردن تاریخچهٔ محلی این محصول">${iconText('trash', 'حذف محصول')}</button><button class="btn bad icon-btn" data-act="clearAll" title="پاک‌کردن همهٔ داده‌ها و تنظیمات">${iconText('trash', 'حذف همه')}</button></div><input type="file" id="file" accept=".csv" style="display:none">`;
     const aboutData = `<div class="about-data-layout"><div><div class="about-copy"><b>تخفیف‌سنج</b><p>ابزاری برای مقایسهٔ قیمت، بررسی سابقه و پیگیری کاهش قیمت محصولات در فروشگاه‌های پشتیبانی‌شده.</p></div><div class="about-data-actions"><div class="about-repo"><a href="https://github.com/Soheil-Aghayani/Takhfifsanj" target="_blank" rel="noopener noreferrer" aria-label="مخزن تخفیف‌سنج در گیت‌هاب" title="مخزن تخفیف‌سنج در گیت‌هاب">${icon('global')}<span>مخزن پروژه</span></a></div><div class="contact-links" aria-label="راه‌های تماس"><a href="mailto:soheyl.aghayani@gmail.com" aria-label="ارسال ایمیل" title="ایمیل">${icon('letter')}</a><a href="https://t.me/env_soh" target="_blank" rel="noopener noreferrer" aria-label="تماس در تلگرام" title="تلگرام">${icon('chat')}</a></div></div></div><section class="saved-data-section" aria-labelledby="savedDataHeading"><h4 class="saved-data-heading" id="savedDataHeading">${icon('file')}<span>داده‌های ذخیره‌شده</span></h4><div class="saved-data-actions">${dataActions}</div></section></div>`;
@@ -3143,6 +3288,7 @@ svg text{font-family:inherit}
         if (confirm('همهٔ نمونه‌های بازخورد تطبیق پاک شوند؟')) { Store.clearMatchFeedback(); render(); }
         return;
       }
+      else if (a === 'exportMatchFeedback') { Exporter.download('takhfifsanj-match-feedback.json', Exporter.matchFeedbackJson(), 'application/json'); return; }
       else if (a === 'resetSourceFilter') { sourceFilter = null; S.showAll = false; return render(); }
       else if (a === 'compare') App.runCompare();
       else if (a === 'toggleTable') { S.table = !S.table; db.settings.table = S.table; Store.save(); render(); }
@@ -3308,7 +3454,7 @@ const Main = (() => {
     };
     const run = () => { try { check(); } catch (e) { Log.error('main', e.message); } };
     setTimeout(run, 600); setInterval(run, 1500);
-    Log.info('main', 'تخفیف‌سنج 15.2.53 آماده شد');
+    Log.info('main', 'تخفیف‌سنج 15.2.54 آماده شد');
   }
   return { init };
 })();

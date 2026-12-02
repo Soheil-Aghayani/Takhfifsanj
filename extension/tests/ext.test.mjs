@@ -82,7 +82,7 @@ test('manifests: valid JSON, matching version/name, source host permissions are 
     const m = JSON.parse(read(f)); assert.equal(m.manifest_version, 3); assert.equal(m.name, 'تخفیف‌سنج');
     assert.ok(/^\d+\.\d+\.\d+$/.test(m.version));
     assert.equal(m.version, packageVersion);
-    assert.deepEqual(m.host_permissions.sort(), ['https://api.digikala.com/*', 'https://api.torob.com/*', 'https://torob.com/*', 'https://www.digikala.com/*', 'https://emalls.ir/*', 'https://services.basalam.com/*', 'https://basalam.com/*', 'https://apix.snappshop.ir/*'].sort());
+    assert.deepEqual(m.host_permissions.sort(), ['https://api.digikala.com/*', 'https://api.torob.com/*', 'https://torob.com/*', 'https://www.digikala.com/*', 'https://emalls.ir/*', 'https://services.basalam.com/*', 'https://basalam.com/*', 'https://apix.snappshop.ir/*', 'https://qcommercegw.tapsi.shop/*'].sort());
     assert.ok(!m.host_permissions.includes('<all_urls>') && !m.host_permissions.includes('*://*/*'));
     assert.ok(m.permissions.includes('storage') && m.permissions.includes('alarms') && m.permissions.includes('notifications'));
   }
@@ -143,7 +143,7 @@ test('E2E: content -> background -> real fetch (mocked) -> Torob offers + Digika
   const routes2 = routes;
   wireBackground(chromeMock, fetchRouter(routes2));
   const { w, api } = makeContentEnv(BUYBOX, chromeMock);
-  await api.Store.ready; Object.assign(api.Store.get().settings.sources, { emalls: false, basalam: false, snappshop: false }); api.Store.save();
+  await api.Store.ready; Object.assign(api.Store.get().settings.sources, { emalls: false, basalam: false, snappshop: false, digikala_shop: false, tapsi_shop: false }); api.Store.save();
   await api.App.refreshProduct(); await api.App.runCompare(); await new Promise(r => setTimeout(r, 60));
   const s = api.App.state; assert.equal(s.sources.torob.status, 'ok'); assert.equal(s.offers[0].seller, 'ای‌مالز'); assert.equal(s.offers[0].price, 2050000);
   assert.ok(s.chart && s.chart.variants.length === 2); assert.equal(s.product.price, 2200000);
@@ -161,7 +161,7 @@ test('background: AlertsBG fetches exact Digikala variant via Net, fires once un
   const fetchImpl = async () => ({ ok: true, status: 200, text: async () => fx });
   const api = runBackground(chromeMock, fetchImpl);
   const pid = JSON.parse(fx).data.product.variants[0].id;
-  await chromeMock.storage.local.set({ 'ghafel:db': { settings: { alerts: { enabled: true }, sources: { torob: false, emalls: false, basalam: false, snappshop: false } }, products: { k: { key: 'k', host: 'www.digikala.com', pid: String(pid), variantId: String(pid), title: 'x', url: 'https://x', watch: true, target: 50000000, local: [] } } } }, () => {});
+  await chromeMock.storage.local.set({ 'ghafel:db': { settings: { alerts: { enabled: true }, sources: { torob: false, emalls: false, basalam: false, snappshop: false, digikala_shop: false, tapsi_shop: false } }, products: { k: { key: 'k', host: 'www.digikala.com', pid: String(pid), variantId: String(pid), title: 'x', url: 'https://x', watch: true, target: 50000000, local: [] } } } }, () => {});
   const notified = []; chromeMock.notifications.create = (id, o, cb) => { notified.push(o); cb && cb(id); };
   const r = await api.AlertsBG.checkAll(true); assert.equal(r.checked, 1); assert.equal(r.fired, 1); assert.equal(notified.length, 1);
   const saved = chromeMock.data['ghafel:db']; assert.equal(saved.products.k.local.length, 1); assert.equal(saved.products.k.lastPrice, 42503600);
@@ -179,7 +179,7 @@ test('background: alerts use a fresh cross-store offer and identify its marketpl
     return { ok: false, status: 404, headers: { get: () => null }, text: async () => '' };
   };
   const api = runBackground(chromeMock, fetchImpl);
-  await chromeMock.storage.local.set({ 'ghafel:db': { settings: { alerts: { enabled: true }, sources: { torob: false, emalls: false, basalam: true, snappshop: false } }, products: { k: {
+  await chromeMock.storage.local.set({ 'ghafel:db': { settings: { alerts: { enabled: true }, sources: { torob: false, emalls: false, basalam: true, snappshop: false, digikala_shop: false, tapsi_shop: false } }, products: { k: {
     key: 'k', host: 'www.digikala.com', pid: String(pid), variantId: String(pid), title, url: 'https://www.digikala.com/product/dkp-23083919/x/',
     watch: true, target: 3000000, lastPrice: 3500000, lastTs: Date.now() - 86400000, local: []
   } } } }, () => {});
@@ -195,7 +195,7 @@ test('background: alerts use a fresh cross-store offer and identify its marketpl
 test('background: alerts never fall back to a cached price when a live source is unavailable', async () => {
   const chromeMock = makeBus();
   const api = runBackground(chromeMock, async () => ({ ok: false, status: 503, headers: { get: () => null }, text: async () => '' }));
-  await chromeMock.storage.local.set({ 'ghafel:db': { settings: { alerts: { enabled: true }, sources: { torob: false, emalls: false, basalam: false, snappshop: false } }, products: { k: {
+  await chromeMock.storage.local.set({ 'ghafel:db': { settings: { alerts: { enabled: true }, sources: { torob: false, emalls: false, basalam: false, snappshop: false, digikala_shop: false, tapsi_shop: false } }, products: { k: {
     key: 'k', host: 'basalam.com', title: 'اسپیکر مدل B60', url: 'https://basalam.com/shop/product/1', watch: true,
     target: 2000000, lastPrice: 1500000, lastTs: Date.now() - 30 * 86400000, local: []
   } } } }, () => {});

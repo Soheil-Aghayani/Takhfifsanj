@@ -6,7 +6,7 @@ const Store = (() => {
     v: 2, matchFeedback: [],
     settings: {
       theme: 'dark', productPageOnly: true,
-      sources: { torob: true, emalls: true, basalam: true, snappshop: true },
+      sources: { torob: true, emalls: true, basalam: true, snappshop: true, digikala_shop: true, tapsi_shop: true },
       alerts: { enabled: true, intervalMin: 60 },
       snappCity: 'tehran', pos: null, open: false, tab: 'compare', table: false, wide: false, size: null, snap: true
     },

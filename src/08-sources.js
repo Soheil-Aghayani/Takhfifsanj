@@ -204,8 +204,9 @@ const Sources = (() => {
           ...(s.guarantee_info?.status === 'enabled' ? ['وضعیت گارانتی: فعال'] : []),
           ...badges.filter(value => /گارانتی|ضمانت/.test(value))
         ].map(value => value.trim()).filter(Boolean))];
+        const details = marketOfferDetails({ ...s, ...more }, { shippingInfo, warrantyInfo });
         return Model.offer({ sourceId: 'torob', productId: prod.id, seller: key ? (Extract.KNOWN[key][0] || key) : shop, sellerKey: key || '', sellerUrl: String(s.page_url || s.redirect_url || s.product_url || s.url || ''), price: Number(s.price ?? s.price_value),
-          ts, dataSource: 'torob:base-product/sellers', matchConfidence: freeSearch ? null : ev.score, matchLevel: freeSearch ? '' : ev.level, matchTitle: baseTitle, flags: freeSearch ? [] : ev.flags, shippingInfo, warrantyInfo });
+          ts, dataSource: 'torob:base-product/sellers', matchConfidence: freeSearch ? null : ev.score, matchLevel: freeSearch ? '' : ev.level, matchTitle: baseTitle, flags: freeSearch ? [] : ev.flags, ...details });
       });
       if (excluded) Log.info('torob', `${excluded} صفحهٔ فروش نامرتبط حذف شد`);
       const raw = mapped.filter(o => o.seller && o.price > 0);
@@ -324,6 +325,8 @@ const Sources = (() => {
   const EMALLS_REF = 'https://emalls.ir/';
   const BASALAM_API = 'https://services.basalam.com/web/v1/search/product/search';
   const SNAPP_API = 'https://apix.snappshop.ir/';
+  const DIGIKALA_SHOP_API = 'https://api.digikala.com/discovery/api/v2/search';
+  const TAPSI_SEARCH_API = 'https://qcommercegw.tapsi.shop/View/v3/SearchView';
   const SNAPP_CITIES = {
     tehran: { label: 'تهران', lat: 35.6892, lng: 51.3890 },
     mashhad: { label: 'مشهد', lat: 36.2972, lng: 59.6067 },
@@ -356,6 +359,31 @@ const Sources = (() => {
     const price = Number(U.digits(String(value ?? '')).replace(/\D/g, ''));
     return Number.isFinite(price) && price > 0 ? price : 0;
   };
+  const parseKnownToman = value => {
+    if (typeof value === 'number') return Number.isFinite(value) && value >= 0 ? Math.round(value) : null;
+    if (typeof value !== 'string' || !/^[\d۰-۹٠-٩][\d۰-۹٠-٩٬,،. ]*$/.test(value.trim())) return null;
+    const amount = Number(U.digits(value).replace(/\D/g, ''));
+    return Number.isFinite(amount) ? amount : null;
+  };
+  const detailStrings = (...values) => [...new Set(values.filter(value => typeof value === 'string').map(value => value.trim()).filter(Boolean))];
+  function marketOfferDetails(row, overrides = {}) {
+    const shipping = row?.shipping || row?.delivery || {}, warranty = row?.warranty || row?.guarantee || {};
+    let shippingCost = [row?.shipping_cost_toman, row?.delivery_cost_toman, row?.shippingCostToman, row?.deliveryCostToman,
+      shipping.cost_toman, shipping.shipping_cost_toman, deliveryCostToman(row?.delivery)].map(parseKnownToman).find(value => value !== null) ?? null;
+    const freeShipping = row?.free_shipping === true || shipping.is_free === true || row?.delivery?.is_free === true;
+    if (shippingCost === null && freeShipping) shippingCost = 0;
+    return {
+      shippingCost: overrides.shippingCost ?? shippingCost,
+      shippingInfo: detailStrings(row?.shipping_info, row?.delivery_info, shipping.description, shipping.method, row?.delivery?.description, ...(overrides.shippingInfo || []), ...(freeShipping ? ['ارسال رایگان'] : [])),
+      warrantyInfo: detailStrings(row?.warranty_info, row?.warranty_title, warranty.title, warranty.title_fa, warranty.description, ...(overrides.warrantyInfo || [])),
+      stockInfo: detailStrings(...(row?.availability === true || row?.is_available === true || row?.in_stock === true ? ['موجود'] : []), ...(overrides.stockInfo || [])),
+      cityInfo: detailStrings(row?.city_name, row?.cityName, row?.city?.name, row?.city?.label, ...(overrides.cityInfo || []))
+    };
+  }
+  function deliveryCostToman(delivery) {
+    if (!delivery || typeof delivery !== 'object') return null;
+    return delivery.cost_toman ?? delivery.delivery_cost_toman ?? null;
+  }
   function safeMarketplaceUrl(raw, allowedHosts = []) {
     try {
       const url = new URL(String(raw || ''));
@@ -403,7 +431,7 @@ const Sources = (() => {
     const ev = strictMatch(prod, title);
     return ev.reasons[0] || (ev.ok ? 'شباهت عنوان برای نمایش قیمت کافی نیست' : 'تطبیق دقیق مدل یا برند تأیید نشد');
   }
-  function mapMarketOffer(prod, row, { sourceId, title, price, seller, sellerUrl, allowedHosts, priceFactor = 1, dataSource, exclude, freeSearch = false, query = '', dedupeSellerKey = '' } = {}) {
+  function mapMarketOffer(prod, row, { sourceId, title, price, seller, sellerUrl, allowedHosts, priceFactor = 1, dataSource, exclude, freeSearch = false, query = '', dedupeSellerKey = '', detailRow = row, offerDetails = {} } = {}) {
     const name = String(title || '').trim(), url = safeMarketplaceUrl(sellerUrl, allowedHosts);
     if (!name || !url || (exclude && exclude(row, url))) return null;
     const amount = parsePrice(price) * priceFactor;
@@ -412,7 +440,8 @@ const Sources = (() => {
     const storeName = String(seller || '').trim();
     const sellerKey = dedupeSellerKey || Extract.matchKnownSite(url) || Extract.matchKnownSite(storeName);
     return Model.offer({ sourceId, productId: prod.id, seller: storeName || sourceId, sellerKey: sellerKey || '', sellerUrl: url, price: amount,
-      ts: Date.now(), dataSource, matchConfidence: freeSearch ? null : ev.score, matchLevel: freeSearch ? '' : ev.level, matchTitle: name, flags: freeSearch ? [] : ev.flags });
+      ts: Date.now(), dataSource, matchConfidence: freeSearch ? null : ev.score, matchLevel: freeSearch ? '' : ev.level, matchTitle: name, flags: freeSearch ? [] : ev.flags,
+      ...marketOfferDetails(detailRow, offerDetails) });
   }
   function marketResult(offers, tried, rejected, nearMiss = [], note = '', error = '') {
     const unique = new Map();
@@ -572,7 +601,8 @@ const Sources = (() => {
           const slug = String(row?.vendor?.identifier || '').trim(), id = String(row?.id || '').trim();
           const url = slug && id ? `https://basalam.com/${encodeURIComponent(slug)}/product/${encodeURIComponent(id)}` : '';
           const offer = mapMarketOffer(prod, row, { sourceId: 'basalam', title: row?.name, price: row?.price, priceFactor: 0.1,
-            seller: row?.vendor?.name, sellerUrl: url, allowedHosts: ['basalam.com'], dataSource: 'basalam:guest-product-search', exclude: excludedBasalamProduct, freeSearch, query });
+            seller: row?.vendor?.name, sellerUrl: url, allowedHosts: ['basalam.com'], dataSource: 'basalam:guest-product-search', exclude: excludedBasalamProduct, freeSearch, query,
+            offerDetails: { stockInfo: row?.IsSaleable === true || row?.IsAvailable === true || row?.canAddToCart === true ? ['موجود'] : [] } });
           if (!offer) { rejectCandidate(row?.name, marketMatchReason(prod, row?.name || '')); continue; }
           if (row?.IsSaleable === false || row?.IsAvailable === false || row?.canAddToCart === false || row?.status?.title === 'ناموجود') {
             rejectCandidate(row?.name, 'محصول در باسلام ناموجود است'); continue;
@@ -633,7 +663,8 @@ const Sources = (() => {
           const rawPrice = row?.price?.discounted_price || row?.price?.price;
           const offer = mapMarketOffer(prod, row, { sourceId: 'snappshop', title: row?.title, price: rawPrice,
             seller: 'اسنپ‌شاپ', sellerUrl: url, allowedHosts: ['snappshop.ir'], dataSource: 'snappshop:search/v1',
-            exclude: item => item?.is_ads || item?.is_fake, freeSearch, query });
+            exclude: item => item?.is_ads || item?.is_fake, freeSearch, query,
+            offerDetails: { cityInfo: [city.label], stockInfo: row?.availability === true || row?.is_available === true ? ['موجود'] : [] } });
           if (offer) {
             offers.push(offer);
             if (loggedOffers < 5) {
@@ -648,6 +679,95 @@ const Sources = (() => {
       if (rejected && nearMiss.length) Log.info('snappshop', U.toFa(rejected) + ' نتیجه رد شد؛ نمونه: «' + nearMiss[0].title + '» · ' + nearMiss[0].reason);
       return marketResult(offers, tried, rejected, freeSearch ? [] : nearMiss,
         freeSearch ? `قیمت‌های اسنپ‌شاپ · ${city.label}` : offers.length ? `قیمت اسنپ‌شاپ · ${city.label}` : `برای این شهر (${city.label}) نتیجهٔ همسان با برند و کد مدل پیدا نشد`);
+    }
+  };
+
+  const digikalaShop = {
+    id: 'digikala_shop', label: 'دیجی‌کالا‌شاپ', icon: 'digikalaShop', kind: 'offers', implemented: true, hosts: ['api.digikala.com', 'www.digikala.com'],
+    note: 'جست‌وجوی مستقیم دیجی‌کالا و بررسی عنوان، مدل و قیمت هر پیشنهاد',
+    parseSearch(json) {
+      const widgets = json?.data?.widgets;
+      if (!Array.isArray(widgets)) throw new Error('ساختار پاسخ جست‌وجوی دیجی‌کالا شناخته نشد');
+      const listing = widgets.find(widget => widget?.type === 'vertical_product_listing');
+      const items = listing?.data?.widgets;
+      if (!Array.isArray(items)) throw new Error('فهرست کالا در پاسخ جست‌وجوی دیجی‌کالا پیدا نشد');
+      return items.filter(widget => widget?.type === 'product').map(widget => widget.data).filter(Boolean);
+    },
+    async search(query) {
+      const encoded = encodeURIComponent(query);
+      return digikalaShop.parseSearch(await Net.json(`${DIGIKALA_SHOP_API}?q=${encoded}&page=1`, {
+        referer: `https://www.digikala.com/search/?q=${encoded}`, timeout: 18000, anonymous: true,
+        headers: { 'x-web-client': 'desktop', 'x-web-client-id': 'web' }
+      }));
+    },
+    async fetch(prod, { query, freeSearch = false } = {}) {
+      const tried = [], offers = [], nearMiss = []; let rejected = 0;
+      const queries = query ? [String(query).trim()].filter(Boolean) : searchTerms(prod).slice(0, 2);
+      for (const q of queries) {
+        tried.push(q);
+        const rows = await digikalaShop.search(q);
+        for (const product of rows) {
+          const variant = product.default_variant || {};
+          if (product.status !== 'marketable' || product.properties?.is_ad === true) continue;
+          const title = String(product.title_fa || '').trim(), id = String(product.id || '').trim();
+          const rawUri = String(product.url?.uri || '').trim();
+          const link = rawUri.startsWith('/') ? `https://www.digikala.com${rawUri}` : rawUri;
+          const price = variant.price?.selling_price;
+          const detailsRow = { ...product, ...variant, warranty: variant.warranty };
+          const offer = mapMarketOffer(prod, product, {
+            sourceId: 'digikala_shop', title, price, priceFactor: 0.1,
+            seller: variant.seller?.title || 'دیجی‌کالا', sellerUrl: link || (id ? `https://www.digikala.com/product/dkp-${encodeURIComponent(id)}/` : ''),
+            allowedHosts: ['digikala.com'], dataSource: 'digikala:discovery/search', freeSearch, query: q, detailRow: detailsRow,
+            offerDetails: { stockInfo: ['موجود'] }
+          });
+          if (offer) offers.push(offer);
+          else { rejected++; if (!freeSearch && title && nearMiss.length < 3) nearMiss.push({ title, reason: marketMatchReason(prod, title) }); }
+        }
+      }
+      return marketResult(offers, tried, rejected, freeSearch ? [] : nearMiss,
+        freeSearch && !offers.length ? `در دیجی‌کالا نتیجه‌ای برای «${query}» پیدا نشد` : 'قیمت مستقیم دیجی‌کالا');
+    }
+  };
+
+  const tapsiShop = {
+    id: 'tapsi_shop', label: 'تپسی‌شاپ', icon: 'tapsiShop', kind: 'offers', implemented: true, hosts: ['qcommercegw.tapsi.shop'],
+    note: 'جست‌وجوی عمومی تپسی‌شاپ؛ هزینه و موجودی فقط در صورت اعلام منبع',
+    async search(query) {
+      const headers = { 'client-name': 'qcommerce.tapsi.shop', 'client-version': '1.17.2', 'Content-Type': 'application/json-patch+json' };
+      const body = { pageSize: 72, pageNumber: 1, searchOption: 3, term: query, finalExpressDeterminations: [], acceptableConditionTypes: [], collectionId: null,
+        storeId: null, attributeFilters: [], canDeliverInPerson: false, isPurchaseCouponOnly: false };
+      const response = await Net.json(TAPSI_SEARCH_API, { method: 'POST', body: JSON.stringify(body), timeout: 18000, headers, anonymous: true });
+      const items = response?.data?.searchResult?.items;
+      if (!Array.isArray(items)) throw new Error('ساختار پاسخ جست‌وجوی تپسی‌شاپ شناخته نشد');
+      return items;
+    },
+    async fetch(prod, { query, freeSearch = false } = {}) {
+      const tried = [], offers = [], nearMiss = []; let rejected = 0;
+      const queries = query ? [String(query).trim()].filter(Boolean) : searchTerms(prod).slice(0, 2);
+      for (const q of queries) {
+        tried.push(q);
+        const rows = await tapsiShop.search(q);
+        for (const item of rows) {
+          const product = item?.product || {}, store = item?.store || {};
+          if (product.availability === false || product.isAvailable === false) continue;
+          const title = String(product.name || '').trim(), hsin = String(product.hsin || '').trim(), slug = String(product.slug || '').trim();
+          const link = hsin && slug ? `https://tapsi.shop/product/${encodeURIComponent(hsin)}/${encodeURIComponent(slug)}` : '';
+          const deliveryBadges = [...new Set([product.deliveryBadge?.expressText, product.deliveryBadge?.shippingText,
+            product.shippingByVendorBadge?.title, item?.shippingByVendorBadge?.title].map(value => String(value || '').trim()).filter(Boolean))];
+          const offer = mapMarketOffer(prod, product, {
+            sourceId: 'tapsi_shop', title, price: product.finalPrice, seller: store.name || 'تپسی‌شاپ', sellerUrl: link,
+            allowedHosts: ['tapsi.shop'], dataSource: 'tapsi:SearchView', freeSearch, query: q,
+            detailRow: { ...item, ...product }, offerDetails: {
+              shippingInfo: deliveryBadges.map(value => `روش اعلام‌شدهٔ تپسی‌شاپ: ${value}`),
+              stockInfo: product.availability === true || product.isAvailable === true ? ['موجود'] : []
+            }
+          });
+          if (offer) offers.push(offer);
+          else { rejected++; if (!freeSearch && title && nearMiss.length < 3) nearMiss.push({ title, reason: marketMatchReason(prod, title) }); }
+        }
+      }
+      return marketResult(offers, tried, rejected, freeSearch ? [] : nearMiss,
+        freeSearch && !offers.length ? `در تپسی‌شاپ نتیجه‌ای برای «${query}» پیدا نشد` : 'قیمت‌های جست‌وجوی تپسی‌شاپ');
     }
   };
 
@@ -708,6 +828,6 @@ const Sources = (() => {
     }
   };
 
-  const registry = { torob, emalls, basalam, snappshop };
-  return { registry, torob, emalls, basalam, snappshop, dk };
+  const registry = { torob, emalls, basalam, snappshop, digikala_shop: digikalaShop, tapsi_shop: tapsiShop };
+  return { registry, torob, emalls, basalam, snappshop, digikalaShop, tapsiShop, dk };
 })();

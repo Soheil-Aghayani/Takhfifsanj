@@ -38,7 +38,7 @@ function renderFixture(tab, size) {
   const db = api.Store.load();
   Object.assign(db.settings, {
     theme: 'dark', open: false, tab, wide: size.wide, pos: { left: 6, top: 6 },
-    sources: { torob: true, emalls: true, basalam: true, snappshop: true }
+    sources: { torob: true, emalls: true, basalam: true, snappshop: true, digikala_shop: true, tapsi_shop: true }
   });
   api.Store.save();
   api.UI.mount();
@@ -56,19 +56,26 @@ function renderFixture(tab, size) {
     torob: { status: 'ok', count: 8, note: 'قیمت‌ها دریافت شد', tried: ['پاوربانک سامسونگ EB-P4520'] },
     emalls: { status: 'ok', count: 5, note: 'قیمت‌ها دریافت شد' },
     basalam: { status: 'ok', count: 3, note: 'قیمت‌ها دریافت شد' },
-    snappshop: { status: 'ok', count: 2, note: 'قیمت‌ها دریافت شد' }
+    snappshop: { status: 'ok', count: 2, note: 'قیمت‌ها دریافت شد' },
+    digikala_shop: { status: 'ok', count: 1, note: 'قیمت مستقیم دیجی‌کالا' },
+    tapsi_shop: { status: 'ok', count: 1, note: 'قیمت‌های جست‌وجوی تپسی‌شاپ' }
   };
   state.offers = [
     ['torob', 'فروشگاه همراه', 4_280_000, .96, 'high'],
     ['emalls', 'دیجی‌کالا', 4_500_000, .94, 'high'],
     ['basalam', 'بازار دیجیتال', 4_390_000, .82, 'medium'],
-    ['snappshop', 'فروشگاه موبایل', 4_720_000, .78, 'medium']
+    ['snappshop', 'فروشگاه موبایل', 4_720_000, .78, 'medium'],
+    ['digikala_shop', 'دیجی‌کالا', 4_500_000, .94, 'high'],
+    ['tapsi_shop', 'فروشگاه تپسی', 4_410_000, .84, 'medium']
   ].map(([sourceId, seller, price, matchConfidence, matchLevel], index) => api.Model.offer({
     sourceId, seller, price, matchConfidence, matchLevel,
-    sellerUrl: `https://${sourceId === 'snappshop' ? 'snappshop.ir' : sourceId + '.com'}/product/demo-${index + 1}`,
+    sellerUrl: `https://${sourceId === 'snappshop' ? 'snappshop.ir' : sourceId === 'digikala_shop' ? 'www.digikala.com' : sourceId === 'tapsi_shop' ? 'tapsi.shop' : sourceId + '.com'}/product/demo-${index + 1}`,
     matchTitle: 'پاوربانک سامسونگ مدل EB-P4520 ظرفیت 20000mAh توان 45W',
     ts: FIXED_NOW - index * 60_000,
-    shippingInfo: index === 0 ? ['ارسال پستی'] : [], warrantyInfo: index === 1 ? ['گارانتی ۱۸ ماهه'] : []
+    shippingInfo: index === 0 ? ['ارسال پستی'] : [], warrantyInfo: index === 1 ? ['گارانتی ۱۸ ماهه'] : [],
+    shippingCost: sourceId === 'tapsi_shop' ? 85_000 : null,
+    stockInfo: sourceId === 'digikala_shop' || sourceId === 'tapsi_shop' ? ['موجود'] : [],
+    cityInfo: sourceId === 'snappshop' ? ['تهران'] : []
   }));
   state.sort = 'price';
   state.range = 90;

@@ -277,6 +277,16 @@ test('export/import CSV roundtrip; store rows are never imported as local', () =
   assert.throws(() => api.Exporter.parseCsv('a,b\n1,2'));
 });
 
+test('match-learning export contains only explicit labels and product titles, not user or listing identifiers', () => {
+  const { api, w } = makeEnv(); api.Store.load();
+  const offer = api.Model.offer({ sourceId: 'tapsi_shop', seller: 'فروشنده نمونه', sellerUrl: 'https://tapsi.shop/product/private-id/item', productId: 'private-id', price: 123000, matchTitle: 'کابل مدل A8753 طول 1.8 متر' });
+  api.Store.setMatchFeedback('digikala.com:19225108|variant:92294865', 'کابل انکر مدل A8753 طول 1.8 متر · مشکی', offer, 'wrong');
+  const exported = api.Exporter.matchFeedbackJson(), data = JSON.parse(exported);
+  assert.deepEqual(data.samples, [{ sourceId: 'tapsi_shop', sourceTitle: 'کابل انکر مدل A8753 طول 1.8 متر · مشکی', candidateTitle: 'کابل مدل A8753 طول 1.8 متر', verdict: 'wrong' }]);
+  assert.doesNotMatch(exported, /private-id|19225108|92294865|tapsi\.shop|123000|فروشنده نمونه/);
+  w.close();
+});
+
 // ---- network layer ----
 test('Net: refuses non-allow-listed domains', async () => {
   const { api } = makeEnv({}.x, undefined, { GM_xmlhttpRequest: () => { throw new Error('must not be called'); } });
@@ -302,7 +312,44 @@ const headphoneProduct = () => {
   product.brand.title_fa = 'آپولو'; product.brand.title_en = 'Apollo';
   return result;
 };
-const torobOnly = api => { for (const id of ['emalls', 'basalam', 'snappshop']) api.Store.get().settings.sources[id] = false; api.Store.save(); };
+const torobOnly = api => { for (const id of ['emalls', 'basalam', 'snappshop', 'digikala_shop', 'tapsi_shop']) api.Store.get().settings.sources[id] = false; api.Store.save(); };
+
+test('Digikala Shop: converts rial, checks exact title, and only exposes source-backed warranty/stock', async () => {
+  const title = 'پاوربانک سامسونگ 45 وات مدل EB-P4520 ظرفیت 20000 میلی‌آمپر ساعت';
+  const result = { data: { widgets: [{ type: 'vertical_product_listing', data: { widgets: [
+    { type: 'product', data: { id: '15969670', title_fa: title, status: 'marketable', url: { uri: '/product/dkp-15969670/power-bank/' }, default_variant: { price: { selling_price: 50000000 }, seller: { title: 'فروشندهٔ دیجی‌کالا' }, warranty: { title_fa: 'گارانتی ۱۸ ماهه' } } } },
+    { type: 'product', data: { id: '15969671', title_fa: title, status: 'marketable', properties: { is_ad: true }, default_variant: { price: { selling_price: 45000000 } } } }
+  ] } }] } };
+  const { api, w } = makeEnv('<html><body></body></html>', undefined, { GM_xmlhttpRequest: mockGM([{ m: '/discovery/api/v2/search', body: result }]) });
+  const product = api.Model.product({ id: '15969670', title });
+  const fetched = await api.Sources.digikalaShop.fetch(product);
+  assert.equal(fetched.offers.length, 1);
+  assert.equal(fetched.offers[0].price, 5000000);
+  assert.deepEqual(Array.from(fetched.offers[0].warrantyInfo), ['گارانتی ۱۸ ماهه']);
+  assert.deepEqual(Array.from(fetched.offers[0].stockInfo), ['موجود']);
+  assert.equal(fetched.offers[0].shippingCost, null);
+  w.close();
+});
+
+test('Tapsi Shop: anonymous public search keeps price, shipping cost, stock and seller as explicit API data', async () => {
+  const title = 'کابل تبدیل USB-C به USB-C انکر مدل Nylon A8753 طول 1.8 متر';
+  const routes = [{ m: '/SearchView', body: { data: { searchResult: { items: [{ product: { name: title, finalPrice: 1250000, hsin: 'hsin-1', slug: 'anker-a8753', availability: true, shipping_cost_toman: 85000, deliveryBadge: { expressText: 'فروشنده', shippingText: 'ارسال فوری' }, shippingByVendorBadge: { title: 'فروشنده' } }, store: { name: 'فروشگاه نمونه' } }] } } } }];
+  const requests = [], mock = mockGM(routes);
+  const { api, w } = makeEnv('<html><body></body></html>', undefined, { GM_xmlhttpRequest: options => { requests.push({ url: options.url, anonymous: options.anonymous }); return mock(options); } });
+  const product = api.Model.product({ id: '19225108', title });
+  const fetched = await api.Sources.tapsiShop.fetch(product);
+  assert.equal(fetched.offers.length, 1);
+  assert.equal(fetched.offers[0].price, 1250000);
+  assert.equal(fetched.offers[0].shippingCost, 85000);
+  assert.deepEqual(Array.from(fetched.offers[0].shippingInfo), ['روش اعلام‌شدهٔ تپسی‌شاپ: فروشنده', 'روش اعلام‌شدهٔ تپسی‌شاپ: ارسال فوری']);
+  assert.deepEqual(Array.from(fetched.offers[0].stockInfo), ['موجود']);
+  assert.equal(fetched.offers[0].seller, 'فروشگاه نمونه');
+  assert.equal(fetched.offers[0].sellerUrl, 'https://tapsi.shop/product/hsin-1/anker-a8753');
+  assert.equal(requests.length, 2);
+  assert.ok(requests.every(request => request.anonymous === true));
+  assert.ok(requests.every(request => /^https:\/\/qcommercegw\.tapsi\.shop\//.test(request.url)));
+  w.close();
+});
 
 test('SnappShop search rejects a different product sharing generic model B60', async () => {
   const wrong = { title: 'هدست مخصوص بازی بلوتوثی اونیکوما مدل B60', href: '/product/snp-wrong-b60', price: { discounted_price: 5475000 } };
@@ -390,7 +437,7 @@ test('E2E (mock net): Torob picks the right base product, dedups sellers, DOES N
   api.Store.load(); torobOnly(api); await api.App.refreshProduct(); await api.App.runCompare();
   const s = api.App.state; assert.equal(s.sources.torob.status, 'ok'); assert.equal(s.offers.length, 3);
   assert.ok(!s.offers.some(o => o.price === 2590000)); const em = s.offers.find(o => o.sellerKey === 'emalls.ir'); assert.equal(em.price, 2050000); assert.ok(em.flags.includes('dedup:2'));
-  assert.equal(em.shippingCost, null); assert.ok(em.ts > 0 && em.dataSource.startsWith('torob:'));
+  assert.equal(em.shippingCost, 0); assert.ok(em.ts > 0 && em.dataSource.startsWith('torob:'));
   assert.equal(s.sources.emalls.status, 'off'); assert.equal(s.sources.basalam.status, 'off'); assert.equal(s.sources.snappshop.status, 'off');
 });
 
@@ -453,7 +500,10 @@ test('UI: exactly ONE panel host, mount is idempotent, every tab renders, legacy
   const emallsCard = [...root.querySelectorAll('.offer')].find(card => card.querySelector('.offer-info'));
   const shipping = emallsCard.querySelector('.offer-info'); assert.ok(shipping); assert.equal(shipping.open, false);
   shipping.open = true; assert.match(shipping.querySelector('.offer-info-body').textContent, /پست.*تیپاکس.*ارسال رایگان/);
-  assert.ok(emallsCard.querySelectorAll('.offer-info').length === 2);
+  const offerInfo = [...emallsCard.querySelectorAll('.offer-info')];
+  assert.deepEqual(offerInfo.map(item => item.querySelector('summary').textContent.trim()).sort(), ['گارانتی', 'هزینهٔ ارسال', 'روش ارسال'].sort());
+  const shippingCostInfo = offerInfo.find(item => item.querySelector('summary').textContent.includes('هزینهٔ ارسال'));
+  assert.match(shippingCostInfo.querySelector('.offer-info-body').textContent, /ارسال رایگان/);
   const bareCard = [...root.querySelectorAll('.offer')].find(card => !card.querySelector('.offer-info'));
   assert.equal(bareCard.querySelectorAll('.offer-info').length, 0);
   const originalOffers = api.App.state.offers;
