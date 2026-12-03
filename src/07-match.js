@@ -89,7 +89,7 @@ const Match = (() => {
     if (!expected.length) return { status: 'not-applicable', expected, found: [] };
     const found = colors(candidateTitle);
     if (!found.length) return { status: 'unknown', expected, found };
-    return { status: found.some(color => expected.includes(color)) ? 'matched' : 'mismatch', expected, found };
+    return { status: found.every(color => expected.includes(color)) ? 'matched' : 'mismatch', expected, found };
   }
   function productTypeMismatch(source, candidate, strict) {
     const expected = productTypes(source), found = productTypes(candidate);

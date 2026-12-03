@@ -422,14 +422,18 @@ const Sources = (() => {
       return url.protocol === 'https:' && allowedHosts.includes(host) ? url.href : '';
     } catch { return ''; }
   }
-  function strictMatch(prod, title) {
+  function strictMatch(prod, title, variantEvidence = '') {
     const titles = [...new Set([prod.title, ...(prod.altTitles || [])].filter(Boolean))];
     const aliases = [...new Set([
       ...(Array.isArray(prod.brandAliases) ? prod.brandAliases : [prod.brandAliases]),
       prod.brand, prod.brandEn, ...titles.flatMap(Match.brandFamilies)
     ].filter(Boolean))];
-    const matches = titles.map(source => Match.evaluate(source, title, { strict: true, brandAliases: aliases }));
-    return matches.sort((a, b) => Number(b.ok) - Number(a.ok) || b.score - a.score)[0] || Match.evaluate(prod.title || '', title, { strict: true, brandAliases: aliases });
+    const variantTitle = prod.variantTitle || prod.color || '';
+    const variantCheck = Match.variantCompatibility(variantTitle, [title, variantEvidence].filter(Boolean).join(' '));
+    if (variantCheck.status === 'mismatch') return { ok: false, score: 0, level: 'low', reasons: ['رنگ نتیجه با رنگ انتخاب‌شدهٔ صفحه متفاوت است'], flags: ['variant-mismatch'] };
+    const options = { strict: true, brandAliases: aliases, variantTitle };
+    const matches = titles.map(source => Match.evaluate(source, title, options));
+    return matches.sort((a, b) => Number(b.ok) - Number(a.ok) || b.score - a.score)[0] || Match.evaluate(prod.title || '', title, options);
   }
   function freeSearchMatch(query, title) {
     const queryTokens = U.tokens(query), titleTokens = U.tokens(title);
@@ -458,16 +462,16 @@ const Sources = (() => {
     const score = matched / queryTokens.length;
     return { ok: matched >= required, score, level: matched >= required ? 'high' : 'low', flags: [], reasons: [] };
   }
-  function marketMatchReason(prod, title) {
-    const ev = strictMatch(prod, title);
+  function marketMatchReason(prod, title, variantEvidence = '') {
+    const ev = strictMatch(prod, title, variantEvidence);
     return ev.reasons[0] || (ev.ok ? 'شباهت عنوان برای نمایش قیمت کافی نیست' : 'تطبیق دقیق مدل یا برند تأیید نشد');
   }
-  function mapMarketOffer(prod, row, { sourceId, title, price, seller, sellerUrl, allowedHosts, priceFactor = 1, dataSource, exclude, freeSearch = false, query = '', dedupeSellerKey = '', detailRow = row, offerDetails = {} } = {}) {
+  function mapMarketOffer(prod, row, { sourceId, title, price, seller, sellerUrl, allowedHosts, priceFactor = 1, dataSource, exclude, freeSearch = false, query = '', dedupeSellerKey = '', detailRow = row, offerDetails = {}, variantEvidence = '' } = {}) {
     const name = String(title || '').trim(), url = safeMarketplaceUrl(sellerUrl, allowedHosts);
     if (!name || !url || (exclude && exclude(row, url))) return null;
     if (marketAvailabilityStatus(detailRow) === 'unavailable' || offerDetails.availabilityStatus === 'unavailable') return null;
     const amount = parsePrice(price) * priceFactor;
-    const ev = freeSearch ? freeSearchMatch(query, name) : strictMatch(prod, name);
+    const ev = freeSearch ? freeSearchMatch(query, name) : strictMatch(prod, name, variantEvidence);
     if (!(amount > 0) || !ev.ok || (!freeSearch && ev.score < 0.65)) return null;
     const storeName = String(seller || '').trim();
     const sellerKey = dedupeSellerKey || Extract.matchKnownSite(url) || Extract.matchKnownSite(storeName);
@@ -833,13 +837,14 @@ const Sources = (() => {
           const offer = mapMarketOffer(prod, product, {
             sourceId: 'tapsi_shop', title, price: product.finalPrice, seller: store.name || 'تپسی‌شاپ', sellerUrl: link,
             allowedHosts: ['tapsi.shop'], dataSource: 'tapsi:SearchView', freeSearch, query: q,
+            variantEvidence: [product.slug, product.color, product.colorName, product.variantTitle].filter(value => typeof value === 'string').join(' '),
             detailRow: { ...item, ...product }, offerDetails: {
               shippingInfo: deliveryBadges.map(value => `روش اعلام‌شدهٔ تپسی‌شاپ: ${value}`),
               stockInfo: product.availability === true || product.isAvailable === true ? ['موجود'] : []
             }
           });
           if (offer) offers.push(offer);
-          else { rejected++; if (!freeSearch && title && nearMiss.length < 3) nearMiss.push({ title, reason: marketMatchReason(prod, title) }); }
+          else { rejected++; if (!freeSearch && title && nearMiss.length < 3) nearMiss.push({ title, reason: marketMatchReason(prod, title, [product.slug, product.color, product.colorName, product.variantTitle].filter(value => typeof value === 'string').join(' ')) }); }
         }
       }
       return marketResult(offers, tried, rejected, freeSearch ? [] : nearMiss,
