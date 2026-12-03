@@ -718,6 +718,17 @@ const Match = (() => {
     ['chargers', ['شارژر', 'charger', 'آداپتور', 'adapter', 'power adapter']],
     ['power-banks', ['پاوربانک', 'پاور بانک', 'power bank', 'powerbank']]
   ];
+  const COLOR_VARIANTS = [
+    ['black', ['مشکی', 'black']], ['white', ['سفید', 'white']],
+    ['gray', ['طوسی', 'خاکستری', 'نقره ای', 'gray', 'grey', 'silver']],
+    ['red', ['قرمز', 'red']], ['blue', ['آبی', 'blue']],
+    ['navy', ['سرمه ای', 'navy']], ['green', ['سبز', 'green']],
+    ['olive', ['زیتونی', 'ارتشی', 'olive', 'army green']],
+    ['salmon', ['کالباسی', 'مرجانی', 'salmon', 'coral']],
+    ['pink', ['صورتی', 'pink']], ['purple', ['بنفش', 'purple']],
+    ['gold', ['طلایی', 'gold']], ['brown', ['قهوه ای', 'brown']],
+    ['beige', ['کرم', 'بژ', 'beige']]
+  ];
   const hasPhrase = (raw, phrase) => {
     const text = ' ' + U.normalize(raw) + ' ', normalized = U.normalize(phrase);
     return !!normalized && text.includes(' ' + normalized + ' ');
@@ -727,6 +738,14 @@ const Match = (() => {
     return BRAND_FAMILIES.filter(([, aliases]) => aliases.some(alias => text.includes(' ' + U.normalize(alias) + ' '))).map(([id]) => id);
   }
   function productTypes(raw) { return PRODUCT_TYPES.filter(([, aliases]) => aliases.some(alias => hasPhrase(raw, alias))).map(([id]) => id); }
+  function colors(raw) { return COLOR_VARIANTS.filter(([, aliases]) => aliases.some(alias => hasPhrase(raw, alias))).map(([id]) => id); }
+  function variantCompatibility(variantTitle, candidateTitle) {
+    const expected = colors(variantTitle);
+    if (!expected.length) return { status: 'not-applicable', expected, found: [] };
+    const found = colors(candidateTitle);
+    if (!found.length) return { status: 'unknown', expected, found };
+    return { status: found.some(color => expected.includes(color)) ? 'matched' : 'mismatch', expected, found };
+  }
   function productTypeMismatch(source, candidate, strict) {
     const expected = productTypes(source), found = productTypes(candidate);
     if (expected.length && found.length && !expected.some(id => found.includes(id)))
@@ -817,7 +836,7 @@ const Match = (() => {
     const kept = tokens.filter((token, index) => !stop.has(token) && !/\d/.test(token) && (token.length > 1 || token === 'c' && tokens[index - 1] === 'usb'));
     return [...new Set(kept)].slice(0, 10).join(' ');
   }
-  function evaluate(src, cand, { strict = false, brandAliases = [] } = {}) {
+  function evaluate(src, cand, { strict = false, brandAliases = [], variantTitle = '' } = {}) {
     const reasons = [], flags = [];
     const base = baseline(src, cand);
     const st = U.tokens(src), ct = U.tokens(cand), cn = U.normalize(cand), set = new Set(cn.split(' ')), cc = cn.replace(/\s+/g, '');
@@ -827,6 +846,7 @@ const Match = (() => {
     const titleFit = cov + precision ? 2 * cov * precision / (cov + precision) : 0;
     const { codes, found, missing } = modelCodeMatch(src, cand);
     const specCheck = specCompatibility(src, cand);
+    const variantCheck = variantCompatibility(variantTitle, cand);
     const typeConflict = productTypeMismatch(src, cand, strict);
     if (typeConflict) return typeConflict;
     const brandConflict = brandMismatch(brandAliases, cand, strict);
@@ -841,6 +861,8 @@ const Match = (() => {
     };
     const conflict = mismatch();
     if (strict && conflict) return conflict;
+    if (variantCheck.status === 'mismatch')
+      return { ok: false, score: 0, level: 'low', reasons: ['رنگ نتیجه با رنگ انتخاب‌شدهٔ صفحه متفاوت است'], flags: ['variant-mismatch'] };
     if (!base) return { ok: false, score: cov * 0.4, level: 'low', reasons: ['عدم تطبیق پایه (نام/توکن‌ها)'], flags: ['base-mismatch'] };
     if (conflict) return conflict;
     if (strict && codes.some(code => /^\d{3}$|^[a-z]\d{2}$/i.test(code)) && cov < 0.8)
@@ -855,6 +877,10 @@ const Match = (() => {
       if (cov < 0.9 || precision < 0.85) return { ok: false, score: titleFit * 0.4, level: 'low', reasons: ['بدون کد مدل/ظرفیت، شباهت دوطرفهٔ عنوان برای نمایش قیمت کافی نیست'], flags: ['no-model-code', 'low-coverage'] };
       reasons.push('کد مدل لاتین برای تأیید وجود ندارد؛ فقط بر اساس پوشش کلمات نام (' + Math.round(cov * 100) + '٪) پذیرفته شد');
     }
+    if (variantCheck.status === 'unknown') {
+      flags.push('variant-unverified');
+      reasons.push('رنگ انتخاب‌شدهٔ صفحه در عنوان نتیجه مشخص نشده است');
+    }
     // A title-only match is useful but cannot carry the same evidence as an explicit model code.
     let score = codes.length ? 0.45 * titleFit + 0.55 * model : Math.min(0.72, titleFit * 0.72);
     if (codes.length && cov < 0.75) { flags.push('low-coverage'); reasons.push('پوشش کلمات نام ' + Math.round(cov * 100) + '٪'); }
@@ -862,7 +888,7 @@ const Match = (() => {
     if (level === 'low') flags.push('suspicious');
     return { ok: true, score: +score.toFixed(2), level, reasons, flags };
   }
-  return { baseline, modelCodes, modelCodeMatch, specs, specCompatibility, brandFamilies, productTypes, evaluate, evidence, broadenedQuery,
+  return { baseline, modelCodes, modelCodeMatch, specs, specCompatibility, brandFamilies, productTypes, colors, variantCompatibility, evaluate, evidence, broadenedQuery,
     formatSpec: formatEvidenceSpec, brandLabel: id => BRAND_LABELS[id] || id, typeLabel: id => TYPE_LABELS[id] || id, specLabel: unit => EVIDENCE_LABELS[unit] || unit };
 })();
 
@@ -935,17 +961,6 @@ const Sources = (() => {
         const part = token.replace(/[^a-z0-9]/g, '');
         return part && codes.some(code => code.includes(part));
       }));
-      const colors = [
-        ['black', ['مشکی', 'black']], ['white', ['سفید', 'white']],
-        ['gray', ['طوسی', 'خاکستری', 'نقره ای', 'gray', 'grey', 'silver']],
-        ['red', ['قرمز', 'red']], ['blue', ['آبی', 'blue']],
-        ['navy', ['سرمه ای', 'navy']], ['green', ['سبز', 'green']],
-        ['olive', ['زیتونی', 'ارتشی', 'olive', 'army green']],
-        ['salmon', ['کالباسی', 'مرجانی', 'salmon', 'coral']],
-        ['pink', ['صورتی', 'pink']], ['purple', ['بنفش', 'purple']],
-        ['gold', ['طلایی', 'gold']], ['brown', ['قهوه ای', 'brown']],
-        ['beige', ['کرم', 'بژ', 'beige']]
-      ];
       const suffixes = ['pro', 'plus', 'lite', 'max', 'ultra', 'mini', 'neo', 'air', 'se', 'fe', 'پرو', 'پلاس', 'لایت', 'مکس', 'اولترا', 'مینی', 'نیو', 'ایر'];
       const hasPhrase = phrase => (' ' + normalized + ' ').includes(' ' + U.normalize(phrase) + ' ');
       const packageInfo = (() => {
@@ -971,7 +986,7 @@ const Sources = (() => {
         packageInfo,
         tokens: new Set([...tokens.filter(token => !codeParts.has(token)), ...codes]),
         plainTokens: new Set(tokens.filter(token => !codeParts.has(token))),
-        colors: new Set(colors.filter(([, aliases]) => aliases.some(hasPhrase)).map(([id]) => id)),
+        colors: new Set(Match.colors(title)),
         suffixes: new Set(suffixes.filter(hasPhrase)),
         brands: new Set(Match.brandFamilies(title)),
         types: new Set(Match.productTypes(title)),
@@ -1044,10 +1059,11 @@ const Sources = (() => {
       const aliases = Array.isArray(prod.brandAliases) ? prod.brandAliases : [prod.brandAliases];
       const brandAliases = [...new Set([...aliases, prod.brand, prod.brandEn, ...titles.flatMap(Match.brandFamilies)].filter(Boolean))];
       const primaryTitle = prod.title || titles[0] || '';
-      const primary = Match.evaluate(primaryTitle, ct, { strict: true, brandAliases });
-      const hardConflicts = ['model-mismatch', 'spec-mismatch', 'brand-mismatch', 'category-mismatch', 'category-unverified', 'low-context'];
+      const variantTitle = prod.variantTitle || '';
+      const primary = Match.evaluate(primaryTitle, ct, { strict: true, brandAliases, variantTitle });
+      const hardConflicts = ['model-mismatch', 'spec-mismatch', 'brand-mismatch', 'category-mismatch', 'category-unverified', 'low-context', 'variant-mismatch'];
       if (primary.flags.some(flag => hardConflicts.includes(flag))) return primary;
-      const alternatives = titles.filter(title => title !== primaryTitle).map(title => Match.evaluate(title, ct, { brandAliases }));
+      const alternatives = titles.filter(title => title !== primaryTitle).map(title => Match.evaluate(title, ct, { brandAliases, variantTitle }));
       return [primary, ...alternatives].filter(ev => ev.ok).sort((a, b) => b.score - a.score)[0] || primary;
     },
     async sellers(prod, base, ev, searchId, { freeSearch = false } = {}) {
@@ -1075,8 +1091,9 @@ const Sources = (() => {
           ...badges.filter(value => /گارانتی|ضمانت/.test(value))
         ].map(value => value.trim()).filter(Boolean))];
         const details = marketOfferDetails({ ...s, ...more }, { shippingInfo, warrantyInfo });
+        const variantUnverified = !freeSearch && ev.flags.includes('variant-unverified');
         return Model.offer({ sourceId: 'torob', productId: prod.id, seller: key ? (Extract.KNOWN[key][0] || key) : shop, sellerKey: key || '', sellerUrl: String(s.page_url || s.redirect_url || s.product_url || s.url || ''), price: Number(s.price ?? s.price_value),
-          ts, dataSource: 'torob:base-product/sellers', matchConfidence: freeSearch ? null : ev.score, matchLevel: freeSearch ? '' : ev.level, matchTitle: baseTitle, flags: freeSearch ? [] : ev.flags, ...details });
+          ts, dataSource: 'torob:base-product/sellers', matchConfidence: freeSearch || variantUnverified ? null : ev.score, matchLevel: freeSearch ? '' : variantUnverified ? 'medium' : ev.level, matchTitle: baseTitle, flags: freeSearch ? [] : ev.flags, ...details });
       });
       if (excluded) Log.info('torob', `${excluded} صفحهٔ فروش نامرتبط حذف شد`);
       const raw = mapped.filter(o => o.seller && o.price > 0);
@@ -1094,7 +1111,8 @@ const Sources = (() => {
         catch (error) { return { q, index, error }; }
       }));
       const rank = { high: 0, medium: 1, low: 2 };
-      const compareCandidates = (a, b) => rank[a.ev.level] - rank[b.ev.level] || b.ev.score - a.ev.score || a.queryIndex - b.queryIndex || Number(a.r.price) - Number(b.r.price);
+      const variantRank = candidate => candidate.ev.flags.includes('variant-unverified') ? 1 : 0;
+      const compareCandidates = (a, b) => variantRank(a) - variantRank(b) || rank[a.ev.level] - rank[b.ev.level] || b.ev.score - a.ev.score || a.queryIndex - b.queryIndex || Number(a.r.price) - Number(b.r.price);
       let firstError = null, successfulSearches = 0;
       for (const item of responses) {
         tried.push(item.q);
@@ -2163,7 +2181,7 @@ const App = (() => {
   function advice() {
     const p = state.product || {}; const pts = combinedHistoryPoints();
     const hostKey = Extract.matchKnownSite(p.host || '') || '';
-    const purchasableOffers = partitionMatchFeedback(state.offers).visible.filter(offer => offer.availabilityStatus === 'available');
+    const purchasableOffers = partitionMatchFeedback(state.offers).visible.filter(offer => offer.availabilityStatus === 'available' && !offer.flags?.includes('variant-unverified'));
     return Analysis.advise({ current: p.price, offers: purchasableOffers, hostKey, st: Analysis.stats(pts), insp: pts.length ? inspector() : null });
   }
   return { state, on, emit, pickCandidate, settings, refreshProduct, loadHistory, runCompare, runRelatedSearch, loadOpenProductTabs, addProductLink, setPageComparisonSelection, clearPageComparison, setManualPrice, matchFeedback, setMatchFeedback, partitionMatchFeedback, selectedVariant, historyPoints, localHistoryPoints, combinedHistoryPoints, inspector, advice };
@@ -2226,7 +2244,7 @@ const Exporter = (() => {
     for (const x of (p?.local || [])) rows.push([key, p?.title || '', new Date(x.t).toISOString(), x.p, 'local', x.src || 'local']);
     return rows.map(r => r.map(q).join(',')).join('\n');
   }
-  const jsonAll = extra => JSON.stringify({ app: 'تخفیف‌سنج 15.2.56', exportedAt: new Date().toISOString(), db: Store.get(), ...extra }, null, 2);
+  const jsonAll = extra => JSON.stringify({ app: 'تخفیف‌سنج 15.2.57', exportedAt: new Date().toISOString(), db: Store.get(), ...extra }, null, 2);
   function matchFeedbackJson() {
     const seen = new Set(), samples = (Array.isArray(Store.get().matchFeedback) ? Store.get().matchFeedback : [])
       .filter(item => item && (item.verdict === 'correct' || item.verdict === 'wrong'))
@@ -2646,6 +2664,10 @@ svg text{font-family:inherit}
   const offerAvailabilityTag = offer => offer?.availabilityStatus === 'unknown'
     ? offerInfoTag('موجودی نامشخص', 'shield', ['وضعیت موجودی از منبع فروش تأیید نشده است؛ این قیمت در پیشنهاد ارزان‌ترین و مشاور خرید لحاظ نمی‌شود.'])
     : offerInfoTag('موجودی', 'check', offer?.stockInfo);
+  const isOfferVariantUnverified = offer => offer?.flags?.includes('variant-unverified') === true;
+  const offerVariantTag = offer => isOfferVariantUnverified(offer)
+    ? offerInfoTag('واریانت نامشخص', 'tag', ['رنگ انتخاب‌شدهٔ صفحه در عنوان فروشنده تأیید نشده است؛ قیمت و این پیشنهاد برای همان رنگ رتبه‌بندی نمی‌شود.'])
+    : '';
   const offerShippingCostTag = offer => {
     if (typeof offer?.shippingCost !== 'number' || !Number.isFinite(offer.shippingCost) || offer.shippingCost < 0) return '';
     const details = offer.shippingCost === 0 ? 'ارسال رایگان' : `هزینهٔ اعلام‌شده: ${money(offer.shippingCost, 12)}`;
@@ -2757,6 +2779,8 @@ svg text{font-family:inherit}
     offers.sort((a, b) => {
       const stockOrder = Number(a.availabilityStatus !== 'available') - Number(b.availabilityStatus !== 'available');
       if (stockOrder) return stockOrder;
+      const variantOrder = Number(isOfferVariantUnverified(a)) - Number(isOfferVariantUnverified(b));
+      if (variantOrder) return variantOrder;
       return S.sort === 'name' ? a.seller.localeCompare(b.seller, 'fa') : S.sort === 'desc' ? b.price - a.price : a.price - b.price;
     });
     if (offers.length) {
@@ -2768,29 +2792,30 @@ svg text{font-family:inherit}
       }
       else h += `<div class="muted" style="margin:0 2px 8px">نمایش فقط برای فروشگاه‌های انتخاب‌شده</div>`;
       const availableOffers = offers.filter(o => o.availabilityStatus === 'available');
-      const comparablePrices = S.freeSearch ? [] : [...new Set(availableOffers.filter(o => o.matchLevel !== 'low' && o.price > 0).map(o => o.price))];
+      const comparablePrices = S.freeSearch ? [] : [...new Set(availableOffers.filter(o => !isOfferVariantUnverified(o) && o.matchLevel !== 'low' && o.price > 0).map(o => o.price))];
       const comparableMedian = comparablePrices.length >= 3 ? U.median(comparablePrices) : null;
-      const eligibleBestPrices = availableOffers.filter(o => o.matchLevel !== 'low').map(o => o.price);
+      const eligibleBestPrices = availableOffers.filter(o => !isOfferVariantUnverified(o) && o.matchLevel !== 'low').map(o => o.price);
       const bestPrice = S.freeSearch || !eligibleBestPrices.length ? null : Math.min(...eligibleBestPrices);
       const shown = S.showAll ? offers : offers.slice(0, 5);
       if (S.table) {
         if (S.freeSearch) h += '<table class="tb"><thead><tr><th>کالا</th><th>فروشنده</th><th>قیمت</th><th></th></tr></thead><tbody>' + shown.map(o => `<tr><td>${U.esc(o.matchTitle || S.searchQuery)}</td><td>${U.esc(o.seller)}</td><td><b>${money(o.price, 12)}</b></td><td>${o.sellerUrl ? `<a style="color:var(--acc)" href="${U.esc(o.sellerUrl)}" target="_blank" rel="noopener noreferrer" title="بازکردن صفحهٔ فروشنده" aria-label="بازکردن صفحهٔ فروشنده">${icon('link', 14, 'icon-sm')}</a>` : ''}</td></tr>`).join('') + '</tbody></table>';
-        else h += '<table class="tb">' + shown.map(o => { const diff = o.availabilityStatus === 'available' && p.price ? (o.price - p.price) / p.price * 100 : null, pct = matchPercent(o), tone = MATCH_SCORE_TONE[o.matchLevel] || '', stock = o.availabilityStatus === 'available' ? '' : `<span class="chip warn" title="موجودی از منبع فروش تأیید نشده">${icon('shield', 12)}نامشخص</span>`; return `<tr class="${o.price === bestPrice && o.matchLevel !== 'low' && o.availabilityStatus === 'available' ? 'best' : ''}"><td>${pct ? `<span class="chip ${tone} match-score" title="${pct}" aria-label="${pct}">${pct}</span> ` : ''}${U.esc(o.seller)} ${stock}</td><td><b>${money(o.price, 12)}</b></td><td class="${diff != null && diff < -0.5 ? 'good' : diff > 0.5 ? 'bad' : 'muted'}">${diff == null ? '' : (diff < 0 ? '−' : diff > 0 ? '+' : '') + U.fmtPct(Math.abs(diff))}</td><td>${o.sellerUrl ? `<a style="color:var(--acc)" href="${U.esc(o.sellerUrl)}" target="_blank" rel="noopener noreferrer" title="بازکردن صفحهٔ فروشنده" aria-label="بازکردن صفحهٔ فروشنده">${icon('link', 14, 'icon-sm')}</a>` : ''}</td></tr>`; }).join('') + '</table>';
+        else h += '<table class="tb">' + shown.map(o => { const variantUnknown = isOfferVariantUnverified(o), diff = o.availabilityStatus === 'available' && !variantUnknown && p.price ? (o.price - p.price) / p.price * 100 : null, pct = variantUnknown ? '' : matchPercent(o), tone = MATCH_SCORE_TONE[o.matchLevel] || '', stock = o.availabilityStatus === 'available' ? '' : `<span class="chip warn" title="موجودی از منبع فروش تأیید نشده">${icon('shield', 12)}نامشخص</span>`; return `<tr class="${o.price === bestPrice && o.matchLevel !== 'low' && o.availabilityStatus === 'available' && !variantUnknown ? 'best' : ''}"><td>${pct ? `<span class="chip ${tone} match-score" title="${pct}" aria-label="${pct}">${pct}</span> ` : ''}${U.esc(o.seller)} ${stock} ${offerVariantTag(o)}</td><td><b>${money(o.price, 12)}</b></td><td class="${diff != null && diff < -0.5 ? 'good' : diff > 0.5 ? 'bad' : 'muted'}">${diff == null ? '' : (diff < 0 ? '−' : diff > 0 ? '+' : '') + U.fmtPct(Math.abs(diff))}</td><td>${o.sellerUrl ? `<a style="color:var(--acc)" href="${U.esc(o.sellerUrl)}" target="_blank" rel="noopener noreferrer" title="بازکردن صفحهٔ فروشنده" aria-label="بازکردن صفحهٔ فروشنده">${icon('link', 14, 'icon-sm')}</a>` : ''}</td></tr>`; }).join('') + '</table>';
       }
       else for (const o of shown) {
-        const diff = !S.freeSearch && o.availabilityStatus === 'available' && p.price ? (o.price - p.price) / p.price * 100 : null, tone = MATCH_SCORE_TONE[o.matchLevel] || '';
+        const variantUnknown = isOfferVariantUnverified(o);
+        const diff = !S.freeSearch && o.availabilityStatus === 'available' && !variantUnknown && p.price ? (o.price - p.price) / p.price * 100 : null, tone = MATCH_SCORE_TONE[o.matchLevel] || '';
         const dd = diff == null ? '' : Math.abs(diff) < 0.5 ? '<span class="muted">هم‌قیمت با این صفحه</span>' : diff < 0 ? `<span class="good">${U.fmtPct(-diff)} ارزان‌تر · صرفه‌جویی ${money(p.price - o.price, 12)}</span>` : `<span class="bad">${U.fmtPct(diff)} گران‌تر</span>`;
-        const pct = matchPercent(o), source = Sources.registry[o.sourceId], checked = new Date(o.ts).toLocaleTimeString('fa-IR');
+        const pct = variantUnknown ? '' : matchPercent(o), source = Sources.registry[o.sourceId], checked = new Date(o.ts).toLocaleTimeString('fa-IR');
         const evidence = !S.freeSearch ? Match.evidence(p.title, o.matchTitle, { brandAliases: p.brandAliases || [], variantTitle: p.variantTitle || '' }) : [];
         const evidenceDetails = evidence.length ? `<details class="offer-match-evidence"><summary title="جزئیات تطبیق" aria-label="جزئیات تطبیق">${icon('tag', 13)}</summary><div class="offer-match-evidence-body">${evidence.map(row => `<div><b>${U.esc(row.label)}:</b> ${U.esc(row.value)}</div>`).join('')}</div></details>` : '';
-        const infoTags = [offerInfoTag('روش ارسال', 'bag', o.shippingInfo), offerShippingCostTag(o), offerInfoTag('گارانتی', 'shield', o.warrantyInfo), offerAvailabilityTag(o), offerInfoTag('شهر', 'pin', o.cityInfo)].filter(Boolean).join('') + offerFeedbackControls(o);
+        const infoTags = [offerInfoTag('روش ارسال', 'bag', o.shippingInfo), offerShippingCostTag(o), offerInfoTag('گارانتی', 'shield', o.warrantyInfo), offerAvailabilityTag(o), offerInfoTag('شهر', 'pin', o.cityInfo), offerVariantTag(o)].filter(Boolean).join('') + offerFeedbackControls(o);
         const deliveredTotal = typeof o.shippingCost === 'number' && Number.isFinite(o.shippingCost) && o.shippingCost >= 0
           ? `<div class="offer-total-cost"><span class="offer-total-cost-label">${icon('bag', 12)}جمع با ارسال</span><strong>${money(o.price + o.shippingCost, 12)}</strong></div>` : '';
-        const lowPrice = !S.freeSearch && o.availabilityStatus === 'available' && comparableMedian && o.matchLevel !== 'low' && o.price <= comparableMedian * .65;
+        const lowPrice = !S.freeSearch && o.availabilityStatus === 'available' && !variantUnknown && comparableMedian && o.matchLevel !== 'low' && o.price <= comparableMedian * .65;
         const priceSignal = lowPrice ? `<span class="chip warn" title="${U.toFa(Math.round((1 - o.price / comparableMedian) * 100))}٪ پایین‌تر از میانهٔ قیمت‌های همسان؛ شرایط فروش و موجودی را بررسی کنید.">قیمت غیرمعمول</span>` : '';
         const offerLink = o.sellerUrl ? `<a class="offer-link" href="${U.esc(o.sellerUrl)}" target="_blank" rel="noopener noreferrer" title="بازکردن صفحهٔ فروشنده" aria-label="بازکردن صفحهٔ فروشنده">${icon('link')}</a>` : '';
         const productTitle = S.freeSearch ? `<div class="free-search-product-title">${U.esc(o.matchTitle || S.searchQuery)}</div>` : '';
-        const bestBadge = !S.freeSearch && o.availabilityStatus === 'available' && o.price === bestPrice && o.matchLevel !== 'low' ? '<span class="chip good">ارزان‌ترین</span>' : '';
+        const bestBadge = !S.freeSearch && o.availabilityStatus === 'available' && !variantUnknown && o.price === bestPrice && o.matchLevel !== 'low' ? '<span class="chip good">ارزان‌ترین</span>' : '';
         h += `<article class="card offer ${bestBadge ? 'best' : ''}">${productTitle}<div class="offer-top-row"><div class="offer-seller-group"><b>${U.esc(o.seller)}</b>${bestBadge}<span class="offer-diff">${dd}</span>${priceSignal}${infoTags}</div>${offerLink}</div><div class="offer-bottom-row"><div class="offer-source-score"><span class="offer-source">${icon(source?.icon || 'global', 15)}<span>${U.esc(source?.label || o.sourceId)} · ${checked}</span></span>${pct ? `<span class="chip ${tone} match-score" title="${pct}" aria-label="${pct}">${pct}</span>` : ''}${evidenceDetails}</div><strong class="offer-price">${money(o.price, 14)}</strong></div>${deliveredTotal}</article>`;
       }
       if (offers.length > 5) h += `<div class="btns"><button class="btn sec" data-act="toggleAll">${S.showAll ? 'نمایش کمتر' : 'نمایش همهٔ ' + U.toFa(offers.length) + ' مورد'}</button></div>`;
@@ -3501,7 +3526,7 @@ const Main = (() => {
     };
     const run = () => { try { check(); } catch (e) { Log.error('main', e.message); } };
     setTimeout(run, 600); setInterval(run, 1500);
-    Log.info('main', 'تخفیف‌سنج 15.2.56 آماده شد');
+    Log.info('main', 'تخفیف‌سنج 15.2.57 آماده شد');
   }
   return { init };
 })();

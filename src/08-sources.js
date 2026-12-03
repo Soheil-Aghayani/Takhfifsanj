@@ -65,17 +65,6 @@ const Sources = (() => {
         const part = token.replace(/[^a-z0-9]/g, '');
         return part && codes.some(code => code.includes(part));
       }));
-      const colors = [
-        ['black', ['مشکی', 'black']], ['white', ['سفید', 'white']],
-        ['gray', ['طوسی', 'خاکستری', 'نقره ای', 'gray', 'grey', 'silver']],
-        ['red', ['قرمز', 'red']], ['blue', ['آبی', 'blue']],
-        ['navy', ['سرمه ای', 'navy']], ['green', ['سبز', 'green']],
-        ['olive', ['زیتونی', 'ارتشی', 'olive', 'army green']],
-        ['salmon', ['کالباسی', 'مرجانی', 'salmon', 'coral']],
-        ['pink', ['صورتی', 'pink']], ['purple', ['بنفش', 'purple']],
-        ['gold', ['طلایی', 'gold']], ['brown', ['قهوه ای', 'brown']],
-        ['beige', ['کرم', 'بژ', 'beige']]
-      ];
       const suffixes = ['pro', 'plus', 'lite', 'max', 'ultra', 'mini', 'neo', 'air', 'se', 'fe', 'پرو', 'پلاس', 'لایت', 'مکس', 'اولترا', 'مینی', 'نیو', 'ایر'];
       const hasPhrase = phrase => (' ' + normalized + ' ').includes(' ' + U.normalize(phrase) + ' ');
       const packageInfo = (() => {
@@ -101,7 +90,7 @@ const Sources = (() => {
         packageInfo,
         tokens: new Set([...tokens.filter(token => !codeParts.has(token)), ...codes]),
         plainTokens: new Set(tokens.filter(token => !codeParts.has(token))),
-        colors: new Set(colors.filter(([, aliases]) => aliases.some(hasPhrase)).map(([id]) => id)),
+        colors: new Set(Match.colors(title)),
         suffixes: new Set(suffixes.filter(hasPhrase)),
         brands: new Set(Match.brandFamilies(title)),
         types: new Set(Match.productTypes(title)),
@@ -174,10 +163,11 @@ const Sources = (() => {
       const aliases = Array.isArray(prod.brandAliases) ? prod.brandAliases : [prod.brandAliases];
       const brandAliases = [...new Set([...aliases, prod.brand, prod.brandEn, ...titles.flatMap(Match.brandFamilies)].filter(Boolean))];
       const primaryTitle = prod.title || titles[0] || '';
-      const primary = Match.evaluate(primaryTitle, ct, { strict: true, brandAliases });
-      const hardConflicts = ['model-mismatch', 'spec-mismatch', 'brand-mismatch', 'category-mismatch', 'category-unverified', 'low-context'];
+      const variantTitle = prod.variantTitle || '';
+      const primary = Match.evaluate(primaryTitle, ct, { strict: true, brandAliases, variantTitle });
+      const hardConflicts = ['model-mismatch', 'spec-mismatch', 'brand-mismatch', 'category-mismatch', 'category-unverified', 'low-context', 'variant-mismatch'];
       if (primary.flags.some(flag => hardConflicts.includes(flag))) return primary;
-      const alternatives = titles.filter(title => title !== primaryTitle).map(title => Match.evaluate(title, ct, { brandAliases }));
+      const alternatives = titles.filter(title => title !== primaryTitle).map(title => Match.evaluate(title, ct, { brandAliases, variantTitle }));
       return [primary, ...alternatives].filter(ev => ev.ok).sort((a, b) => b.score - a.score)[0] || primary;
     },
     async sellers(prod, base, ev, searchId, { freeSearch = false } = {}) {
@@ -205,8 +195,9 @@ const Sources = (() => {
           ...badges.filter(value => /گارانتی|ضمانت/.test(value))
         ].map(value => value.trim()).filter(Boolean))];
         const details = marketOfferDetails({ ...s, ...more }, { shippingInfo, warrantyInfo });
+        const variantUnverified = !freeSearch && ev.flags.includes('variant-unverified');
         return Model.offer({ sourceId: 'torob', productId: prod.id, seller: key ? (Extract.KNOWN[key][0] || key) : shop, sellerKey: key || '', sellerUrl: String(s.page_url || s.redirect_url || s.product_url || s.url || ''), price: Number(s.price ?? s.price_value),
-          ts, dataSource: 'torob:base-product/sellers', matchConfidence: freeSearch ? null : ev.score, matchLevel: freeSearch ? '' : ev.level, matchTitle: baseTitle, flags: freeSearch ? [] : ev.flags, ...details });
+          ts, dataSource: 'torob:base-product/sellers', matchConfidence: freeSearch || variantUnverified ? null : ev.score, matchLevel: freeSearch ? '' : variantUnverified ? 'medium' : ev.level, matchTitle: baseTitle, flags: freeSearch ? [] : ev.flags, ...details });
       });
       if (excluded) Log.info('torob', `${excluded} صفحهٔ فروش نامرتبط حذف شد`);
       const raw = mapped.filter(o => o.seller && o.price > 0);
@@ -224,7 +215,8 @@ const Sources = (() => {
         catch (error) { return { q, index, error }; }
       }));
       const rank = { high: 0, medium: 1, low: 2 };
-      const compareCandidates = (a, b) => rank[a.ev.level] - rank[b.ev.level] || b.ev.score - a.ev.score || a.queryIndex - b.queryIndex || Number(a.r.price) - Number(b.r.price);
+      const variantRank = candidate => candidate.ev.flags.includes('variant-unverified') ? 1 : 0;
+      const compareCandidates = (a, b) => variantRank(a) - variantRank(b) || rank[a.ev.level] - rank[b.ev.level] || b.ev.score - a.ev.score || a.queryIndex - b.queryIndex || Number(a.r.price) - Number(b.r.price);
       let firstError = null, successfulSearches = 0;
       for (const item of responses) {
         tried.push(item.q);

@@ -334,7 +334,7 @@ const App = (() => {
   function advice() {
     const p = state.product || {}; const pts = combinedHistoryPoints();
     const hostKey = Extract.matchKnownSite(p.host || '') || '';
-    const purchasableOffers = partitionMatchFeedback(state.offers).visible.filter(offer => offer.availabilityStatus === 'available');
+    const purchasableOffers = partitionMatchFeedback(state.offers).visible.filter(offer => offer.availabilityStatus === 'available' && !offer.flags?.includes('variant-unverified'));
     return Analysis.advise({ current: p.price, offers: purchasableOffers, hostKey, st: Analysis.stats(pts), insp: pts.length ? inspector() : null });
   }
   return { state, on, emit, pickCandidate, settings, refreshProduct, loadHistory, runCompare, runRelatedSearch, loadOpenProductTabs, addProductLink, setPageComparisonSelection, clearPageComparison, setManualPrice, matchFeedback, setMatchFeedback, partitionMatchFeedback, selectedVariant, historyPoints, localHistoryPoints, combinedHistoryPoints, inspector, advice };

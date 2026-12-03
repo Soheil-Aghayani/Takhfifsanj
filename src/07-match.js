@@ -63,6 +63,17 @@ const Match = (() => {
     ['chargers', ['شارژر', 'charger', 'آداپتور', 'adapter', 'power adapter']],
     ['power-banks', ['پاوربانک', 'پاور بانک', 'power bank', 'powerbank']]
   ];
+  const COLOR_VARIANTS = [
+    ['black', ['مشکی', 'black']], ['white', ['سفید', 'white']],
+    ['gray', ['طوسی', 'خاکستری', 'نقره ای', 'gray', 'grey', 'silver']],
+    ['red', ['قرمز', 'red']], ['blue', ['آبی', 'blue']],
+    ['navy', ['سرمه ای', 'navy']], ['green', ['سبز', 'green']],
+    ['olive', ['زیتونی', 'ارتشی', 'olive', 'army green']],
+    ['salmon', ['کالباسی', 'مرجانی', 'salmon', 'coral']],
+    ['pink', ['صورتی', 'pink']], ['purple', ['بنفش', 'purple']],
+    ['gold', ['طلایی', 'gold']], ['brown', ['قهوه ای', 'brown']],
+    ['beige', ['کرم', 'بژ', 'beige']]
+  ];
   const hasPhrase = (raw, phrase) => {
     const text = ' ' + U.normalize(raw) + ' ', normalized = U.normalize(phrase);
     return !!normalized && text.includes(' ' + normalized + ' ');
@@ -72,6 +83,14 @@ const Match = (() => {
     return BRAND_FAMILIES.filter(([, aliases]) => aliases.some(alias => text.includes(' ' + U.normalize(alias) + ' '))).map(([id]) => id);
   }
   function productTypes(raw) { return PRODUCT_TYPES.filter(([, aliases]) => aliases.some(alias => hasPhrase(raw, alias))).map(([id]) => id); }
+  function colors(raw) { return COLOR_VARIANTS.filter(([, aliases]) => aliases.some(alias => hasPhrase(raw, alias))).map(([id]) => id); }
+  function variantCompatibility(variantTitle, candidateTitle) {
+    const expected = colors(variantTitle);
+    if (!expected.length) return { status: 'not-applicable', expected, found: [] };
+    const found = colors(candidateTitle);
+    if (!found.length) return { status: 'unknown', expected, found };
+    return { status: found.some(color => expected.includes(color)) ? 'matched' : 'mismatch', expected, found };
+  }
   function productTypeMismatch(source, candidate, strict) {
     const expected = productTypes(source), found = productTypes(candidate);
     if (expected.length && found.length && !expected.some(id => found.includes(id)))
@@ -162,7 +181,7 @@ const Match = (() => {
     const kept = tokens.filter((token, index) => !stop.has(token) && !/\d/.test(token) && (token.length > 1 || token === 'c' && tokens[index - 1] === 'usb'));
     return [...new Set(kept)].slice(0, 10).join(' ');
   }
-  function evaluate(src, cand, { strict = false, brandAliases = [] } = {}) {
+  function evaluate(src, cand, { strict = false, brandAliases = [], variantTitle = '' } = {}) {
     const reasons = [], flags = [];
     const base = baseline(src, cand);
     const st = U.tokens(src), ct = U.tokens(cand), cn = U.normalize(cand), set = new Set(cn.split(' ')), cc = cn.replace(/\s+/g, '');
@@ -172,6 +191,7 @@ const Match = (() => {
     const titleFit = cov + precision ? 2 * cov * precision / (cov + precision) : 0;
     const { codes, found, missing } = modelCodeMatch(src, cand);
     const specCheck = specCompatibility(src, cand);
+    const variantCheck = variantCompatibility(variantTitle, cand);
     const typeConflict = productTypeMismatch(src, cand, strict);
     if (typeConflict) return typeConflict;
     const brandConflict = brandMismatch(brandAliases, cand, strict);
@@ -186,6 +206,8 @@ const Match = (() => {
     };
     const conflict = mismatch();
     if (strict && conflict) return conflict;
+    if (variantCheck.status === 'mismatch')
+      return { ok: false, score: 0, level: 'low', reasons: ['رنگ نتیجه با رنگ انتخاب‌شدهٔ صفحه متفاوت است'], flags: ['variant-mismatch'] };
     if (!base) return { ok: false, score: cov * 0.4, level: 'low', reasons: ['عدم تطبیق پایه (نام/توکن‌ها)'], flags: ['base-mismatch'] };
     if (conflict) return conflict;
     if (strict && codes.some(code => /^\d{3}$|^[a-z]\d{2}$/i.test(code)) && cov < 0.8)
@@ -200,6 +222,10 @@ const Match = (() => {
       if (cov < 0.9 || precision < 0.85) return { ok: false, score: titleFit * 0.4, level: 'low', reasons: ['بدون کد مدل/ظرفیت، شباهت دوطرفهٔ عنوان برای نمایش قیمت کافی نیست'], flags: ['no-model-code', 'low-coverage'] };
       reasons.push('کد مدل لاتین برای تأیید وجود ندارد؛ فقط بر اساس پوشش کلمات نام (' + Math.round(cov * 100) + '٪) پذیرفته شد');
     }
+    if (variantCheck.status === 'unknown') {
+      flags.push('variant-unverified');
+      reasons.push('رنگ انتخاب‌شدهٔ صفحه در عنوان نتیجه مشخص نشده است');
+    }
     // A title-only match is useful but cannot carry the same evidence as an explicit model code.
     let score = codes.length ? 0.45 * titleFit + 0.55 * model : Math.min(0.72, titleFit * 0.72);
     if (codes.length && cov < 0.75) { flags.push('low-coverage'); reasons.push('پوشش کلمات نام ' + Math.round(cov * 100) + '٪'); }
@@ -207,6 +233,6 @@ const Match = (() => {
     if (level === 'low') flags.push('suspicious');
     return { ok: true, score: +score.toFixed(2), level, reasons, flags };
   }
-  return { baseline, modelCodes, modelCodeMatch, specs, specCompatibility, brandFamilies, productTypes, evaluate, evidence, broadenedQuery,
+  return { baseline, modelCodes, modelCodeMatch, specs, specCompatibility, brandFamilies, productTypes, colors, variantCompatibility, evaluate, evidence, broadenedQuery,
     formatSpec: formatEvidenceSpec, brandLabel: id => BRAND_LABELS[id] || id, typeLabel: id => TYPE_LABELS[id] || id, specLabel: unit => EVIDENCE_LABELS[unit] || unit };
 })();
