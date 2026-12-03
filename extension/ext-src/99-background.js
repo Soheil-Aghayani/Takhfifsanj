@@ -50,6 +50,8 @@ async function readLinkedProduct(rawUrl) {
 }
 Ext.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!msg || !msg.type) return;
+  if (msg.type === 'ghafel:open-offer-link') { ExtensionTabRoutingBG.openOfferLink(msg.url).then(sendResponse).catch(error => sendResponse({ error: error.message })); return true; }
+  if (msg.type === 'ghafel:get-panel-suppression') { ExtensionTabRoutingBG.isSuppressed(sender?.tab?.id).then(suppressed => sendResponse({ suppressed })).catch(error => sendResponse({ suppressed: false, error: error.message })); return true; }
   if (msg.type === 'ghafel:list-open-products') { listOpenProducts().then(sendResponse).catch(error => sendResponse({ error: error.message })); return true; }
   if (msg.type === 'ghafel:read-product-link') { readLinkedProduct(msg.url).then(sendResponse).catch(error => sendResponse({ error: error.message })); return true; }
   if (msg.type === 'ghafel:net') {

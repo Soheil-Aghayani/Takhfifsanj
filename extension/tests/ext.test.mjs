@@ -10,18 +10,26 @@ const read = f => fs.readFileSync(path.join(here, '..', f), 'utf8');
 const J = f => JSON.parse(read(path.join('..', 'ghafel13', 'tests', f))); // not used; kept for clarity
 
 function makeBus() {
-  const listeners = []; const data = {};
+  const listeners = []; const data = {}, changedListeners = [], alarmRecords = {}, tabState = { created: [], updated: [], removed: [], nextId: 2, removeListeners: [] };
   return {
-    data,
-    storage: { local: { get: (keys, cb) => { const out = {}; if (typeof keys === 'string') out[keys] = data[keys]; else Object.keys(data).forEach(k => out[k] = data[k]); cb(out); }, set: (o, cb) => { Object.assign(data, o); cb && cb(); } } },
+    data, tabState, alarmRecords,
+    storage: { onChanged: { addListener: fn => changedListeners.push(fn) }, local: {
+      get: (keys, cb) => { const out = {}; if (typeof keys === 'string') out[keys] = data[keys]; else Object.keys(data).forEach(k => out[k] = data[k]); cb(out); },
+      set: (o, cb) => { const changes = {}; for (const [key, value] of Object.entries(o)) changes[key] = { oldValue: data[key], newValue: value }; Object.assign(data, o); for (const fn of changedListeners) fn(changes, 'local'); cb && cb(); }
+    } },
     runtime: {
       onMessage: { addListener: fn => listeners.push(fn) },
-      sendMessage: (msg, cb) => { let responded = false, async_ = false; const respond = v => { if (responded) return; responded = true; cb && cb(v); }; for (const fn of listeners) { const r = fn(msg, {}, respond); if (r === true) async_ = true; } if (!async_ && !responded) respond(undefined); },
+      sendMessage: (msg, cb) => { let responded = false, async_ = false; const respond = v => { if (responded) return; responded = true; cb && cb(v); }; for (const fn of listeners) { const r = fn(msg, { tab: { id: 99 } }, respond); if (r === true) async_ = true; } if (!async_ && !responded) respond(undefined); },
       getURL: p => 'chrome-extension://test/' + p, id: 'test-ext-id', lastError: null
     },
-    alarms: { create: () => {}, onAlarm: { addListener: () => {} }, clear: (n, cb) => cb && cb() },
+    alarms: { create: (name, info) => { alarmRecords[name] = { name, ...info }; }, get: (name, cb) => cb(alarmRecords[name]), onAlarm: { addListener: () => {} }, clear: (n, cb) => { delete alarmRecords[n]; cb && cb(true); } },
     notifications: { create: (id, o, cb) => { cb && cb(id); }, onClicked: { addListener: () => {} } },
-    tabs: { create: (o, cb) => cb && cb({ id: 1 }), query: (q, cb) => cb && cb([{ id: 1 }]) }
+    tabs: {
+      create: (o, cb) => { const tab = { id: tabState.nextId++, ...o }; tabState.created.push(tab); cb && cb(tab); },
+      update: (id, o, cb) => { const tab = { id, ...o }; tabState.updated.push(tab); cb && cb(tab); },
+      query: (q, cb) => cb && cb([{ id: 1 }]), remove: (id, cb) => { tabState.removed.push(id); for (const fn of tabState.removeListeners) fn(id); cb && cb(); },
+      onRemoved: { addListener: fn => tabState.removeListeners.push(fn) }
+    }
   };
 }
 
@@ -104,17 +112,38 @@ test('extension main: rapid SPA URL changes debounce automatic product refresh',
   w.setTimeout = (fn, ms) => { const timer = { fn, ms, cancelled: false }; timers.push(timer); return timer; };
   w.clearTimeout = timer => { if (timer) timer.cancelled = true; };
   w.setInterval = fn => { intervals.push(fn); return intervals.length; };
+  api.Store.get().settings.productPageOnly = false;
   api.UI.mount = () => { const host = w.document.createElement('div'); host.id = api.UI.HOST_ID; w.document.body.append(host); };
   api.UI.unmount = () => w.document.getElementById(api.UI.HOST_ID)?.remove();
   let refreshes = 0; api.App.refreshProduct = () => { refreshes++; };
   await api.Main.init();
   timers.find(t => t.ms === 600).fn();
-  w.history.pushState({}, '', '/product/2'); intervals[0]();
-  w.history.pushState({}, '', '/product/3'); intervals[0]();
+  w.history.pushState({}, '', '/product/2'); intervals.at(-1)();
+  w.history.pushState({}, '', '/product/3'); intervals.at(-1)();
   const pending = timers.filter(t => t.ms === 1200 && !t.cancelled);
   assert.equal(pending.length, 1);
   pending[0].fn();
   assert.equal(refreshes, 1);
+  w.close();
+});
+
+test('extension main: seller-offer destination stays closed until the user opens the panel', async () => {
+  const chromeMock = makeBus();
+  chromeMock.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+    if (msg.type === 'ghafel:get-panel-suppression') { sendResponse({ suppressed: true }); return true; }
+  });
+  const { w, api } = makeContentEnv(BUYBOX, chromeMock);
+  const timers = [], intervals = [];
+  w.setTimeout = (fn, ms) => { const timer = { fn, ms }; timers.push(timer); return timer; };
+  w.setInterval = fn => { intervals.push(fn); return intervals.length; };
+  let mounts = 0, opens = 0;
+  api.UI.mount = () => { mounts++; const host = w.document.createElement('div'); host.id = api.UI.HOST_ID; w.document.body.append(host); };
+  api.UI.setOpen = value => { if (value) opens++; };
+  api.UI.toggle = () => { opens++; };
+  await api.Main.init(); timers.find(timer => timer.ms === 600).fn();
+  assert.equal(mounts, 0);
+  chromeMock.runtime.sendMessage({ type: 'ghafel:toggle-panel' }, () => {});
+  assert.equal(mounts, 1); assert.equal(opens, 1);
   w.close();
 });
 
@@ -168,6 +197,16 @@ test('background: AlertsBG fetches exact Digikala variant via Net, fires once un
   const r2 = await api.AlertsBG.checkAll(true); assert.equal(r2.fired, 0); // no repeat notification for the same price
 });
 
+test('background: price-alert interval follows Settings and clears when alerts are disabled', async () => {
+  const chromeMock = makeBus(), api = runBackground(chromeMock, async () => ({ ok: false, status: 503, headers: { get: () => null }, text: async () => '' }));
+  await chromeMock.storage.local.set({ 'ghafel:db': { settings: { alerts: { enabled: true, intervalMin: 37 } }, products: {} } }, () => {});
+  await api.AlertsBG.start();
+  assert.equal(chromeMock.alarmRecords[api.AlertsBG.ALARM].periodInMinutes, 37);
+  await chromeMock.storage.local.set({ 'ghafel:db': { settings: { alerts: { enabled: false, intervalMin: 25 } }, products: {} } }, () => {});
+  await api.AlertsBG.syncAlarm();
+  assert.equal(chromeMock.alarmRecords[api.AlertsBG.ALARM], undefined);
+});
+
 test('background: alerts use a fresh cross-store offer and identify its marketplace', async () => {
   const chromeMock = makeBus();
   const fixture = JSON.parse(fs.readFileSync(path.join(here, '..', 'tests', 'fx_product.json'), 'utf8'));
@@ -175,7 +214,7 @@ test('background: alerts use a fresh cross-store offer and identify its marketpl
   const title = 'هدفون بلوتوثی موزیک آپولو مدل YRB/22';
   const fetchImpl = async url => {
     if (url.includes('/product/v1/products/')) return { ok: true, status: 200, headers: { get: () => null }, text: async () => JSON.stringify(fixture) };
-    if (url.includes('services.basalam.com')) return { ok: true, status: 200, headers: { get: () => null }, text: async () => JSON.stringify({ products: [{ id: '987', name: title, price: 25000000, vendor: { identifier: 'seller', name: 'فروشگاه نمونه' } }] }) };
+    if (url.includes('services.basalam.com')) return { ok: true, status: 200, headers: { get: () => null }, text: async () => JSON.stringify({ products: [{ id: '987', name: title, price: 25000000, isAvailable: true, vendor: { identifier: 'seller', name: 'فروشگاه نمونه' } }] }) };
     return { ok: false, status: 404, headers: { get: () => null }, text: async () => '' };
   };
   const api = runBackground(chromeMock, fetchImpl);
@@ -190,6 +229,32 @@ test('background: alerts use a fresh cross-store offer and identify its marketpl
   assert.match(notified[0].message, /باسلام/);
   const saved = chromeMock.data['ghafel:db'].products.k;
   assert.equal(saved.lastPrice, 2500000); assert.equal(saved.lastSource, 'basalam');
+});
+
+test('background: alerts ignore fresh cross-store offers with unconfirmed stock', async () => {
+  const chromeMock = makeBus();
+  const fetchImpl = async url => url.includes('services.basalam.com')
+    ? { ok: true, status: 200, headers: { get: () => null }, text: async () => JSON.stringify({ products: [{ id: '987', name: 'اسپیکر بلوتوثی جی بی ال مدل Clip 5', price: 9000000, vendor: { identifier: 'seller', name: 'فروشگاه نمونه' } }] }) }
+    : { ok: false, status: 503, headers: { get: () => null }, text: async () => '' };
+  const api = runBackground(chromeMock, fetchImpl);
+  await chromeMock.storage.local.set({ 'ghafel:db': { settings: { alerts: { enabled: true }, sources: { torob: false, emalls: false, basalam: true, snappshop: false, digikala_shop: false, tapsi_shop: false } }, products: { k: {
+    key: 'k', host: 'basalam.com', title: 'اسپیکر بلوتوثی جی بی ال مدل Clip 5', url: 'https://basalam.com/seller/product/1', watch: true,
+    target: 12000000, lastPrice: 8000000, lastTs: Date.now() - 86400000, local: []
+  } } } }, () => {});
+  const notified = []; chromeMock.notifications.create = (id, options, cb) => { notified.push(options); cb && cb(id); };
+  const result = await api.AlertsBG.checkAll(true);
+  assert.equal(result.checked, 0); assert.equal(result.fired, 0); assert.equal(notified.length, 0);
+  assert.equal(chromeMock.data['ghafel:db'].products.k.lastPrice, 8000000);
+});
+
+test('background: opening an offer suppresses automatic panel mounting only in its destination tab', async () => {
+  const chromeMock = makeBus(), api = runBackground(chromeMock, async () => ({ ok: false, status: 503, headers: { get: () => null }, text: async () => '' }));
+  const result = await api.ExtensionTabRoutingBG.openOfferLink('https://snappshop.ir/product/123/item');
+  assert.equal(result.opened, true);
+  assert.deepEqual(chromeMock.tabState.updated.at(-1), { id: 2, url: 'https://snappshop.ir/product/123/item', active: true });
+  assert.equal(await api.ExtensionTabRoutingBG.isSuppressed(2), true);
+  assert.equal(await api.ExtensionTabRoutingBG.isSuppressed(1), false);
+  await assert.rejects(api.ExtensionTabRoutingBG.openOfferLink('javascript:alert(1)'), /HTTP/);
 });
 
 test('background: alerts never fall back to a cached price when a live source is unavailable', async () => {

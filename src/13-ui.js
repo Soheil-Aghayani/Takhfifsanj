@@ -471,8 +471,8 @@ svg text{font-family:inherit}
       const bestPrice = S.freeSearch || !eligibleBestPrices.length ? null : Math.min(...eligibleBestPrices);
       const shown = S.showAll ? offers : offers.slice(0, 5);
       if (S.table) {
-        if (S.freeSearch) h += '<table class="tb"><thead><tr><th>کالا</th><th>فروشنده</th><th>قیمت</th><th></th></tr></thead><tbody>' + shown.map(o => `<tr><td>${U.esc(o.matchTitle || S.searchQuery)}</td><td>${U.esc(o.seller)}</td><td><b>${money(o.price, 12)}</b></td><td>${o.sellerUrl ? `<a style="color:var(--acc)" href="${U.esc(o.sellerUrl)}" target="_blank" rel="noopener noreferrer" title="بازکردن صفحهٔ فروشنده" aria-label="بازکردن صفحهٔ فروشنده">${icon('link', 14, 'icon-sm')}</a>` : ''}</td></tr>`).join('') + '</tbody></table>';
-        else h += '<table class="tb">' + shown.map(o => { const variantUnknown = isOfferVariantUnverified(o), diff = o.availabilityStatus === 'available' && !variantUnknown && p.price ? (o.price - p.price) / p.price * 100 : null, pct = variantUnknown ? '' : matchPercent(o), tone = MATCH_SCORE_TONE[o.matchLevel] || '', stock = o.availabilityStatus === 'available' ? '' : `<span class="chip warn" title="موجودی از منبع فروش تأیید نشده">${icon('shield', 12)}نامشخص</span>`; return `<tr class="${o.price === bestPrice && o.matchLevel !== 'low' && o.availabilityStatus === 'available' && !variantUnknown ? 'best' : ''}"><td>${pct ? `<span class="chip ${tone} match-score" title="${pct}" aria-label="${pct}">${pct}</span> ` : ''}${U.esc(o.seller)} ${stock} ${offerVariantTag(o)}</td><td><b>${money(o.price, 12)}</b></td><td class="${diff != null && diff < -0.5 ? 'good' : diff > 0.5 ? 'bad' : 'muted'}">${diff == null ? '' : (diff < 0 ? '−' : diff > 0 ? '+' : '') + U.fmtPct(Math.abs(diff))}</td><td>${o.sellerUrl ? `<a style="color:var(--acc)" href="${U.esc(o.sellerUrl)}" target="_blank" rel="noopener noreferrer" title="بازکردن صفحهٔ فروشنده" aria-label="بازکردن صفحهٔ فروشنده">${icon('link', 14, 'icon-sm')}</a>` : ''}</td></tr>`; }).join('') + '</table>';
+        if (S.freeSearch) h += '<table class="tb"><thead><tr><th>کالا</th><th>فروشنده</th><th>قیمت</th><th></th></tr></thead><tbody>' + shown.map(o => `<tr><td>${U.esc(o.matchTitle || S.searchQuery)}</td><td>${U.esc(o.seller)}</td><td><b>${money(o.price, 12)}</b></td><td>${o.sellerUrl ? `<a data-offer-link="true" style="color:var(--acc)" href="${U.esc(o.sellerUrl)}" target="_blank" rel="noopener noreferrer" title="بازکردن صفحهٔ فروشنده" aria-label="بازکردن صفحهٔ فروشنده">${icon('link', 14, 'icon-sm')}</a>` : ''}</td></tr>`).join('') + '</tbody></table>';
+        else h += '<table class="tb">' + shown.map(o => { const variantUnknown = isOfferVariantUnverified(o), diff = o.availabilityStatus === 'available' && !variantUnknown && p.price ? (o.price - p.price) / p.price * 100 : null, pct = variantUnknown ? '' : matchPercent(o), tone = MATCH_SCORE_TONE[o.matchLevel] || '', stock = o.availabilityStatus === 'available' ? '' : `<span class="chip warn" title="موجودی از منبع فروش تأیید نشده">${icon('shield', 12)}نامشخص</span>`; return `<tr class="${o.price === bestPrice && o.matchLevel !== 'low' && o.availabilityStatus === 'available' && !variantUnknown ? 'best' : ''}"><td>${pct ? `<span class="chip ${tone} match-score" title="${pct}" aria-label="${pct}">${pct}</span> ` : ''}${U.esc(o.seller)} ${stock} ${offerVariantTag(o)}</td><td><b>${money(o.price, 12)}</b></td><td class="${diff != null && diff < -0.5 ? 'good' : diff > 0.5 ? 'bad' : 'muted'}">${diff == null ? '' : (diff < 0 ? '−' : diff > 0 ? '+' : '') + U.fmtPct(Math.abs(diff))}</td><td>${o.sellerUrl ? `<a data-offer-link="true" style="color:var(--acc)" href="${U.esc(o.sellerUrl)}" target="_blank" rel="noopener noreferrer" title="بازکردن صفحهٔ فروشنده" aria-label="بازکردن صفحهٔ فروشنده">${icon('link', 14, 'icon-sm')}</a>` : ''}</td></tr>`; }).join('') + '</table>';
       }
       else for (const o of shown) {
         const variantUnknown = isOfferVariantUnverified(o);
@@ -486,7 +486,7 @@ svg text{font-family:inherit}
           ? `<div class="offer-total-cost"><span class="offer-total-cost-label">${icon('bag', 12)}جمع با ارسال</span><strong>${money(o.price + o.shippingCost, 12)}</strong></div>` : '';
         const lowPrice = !S.freeSearch && o.availabilityStatus === 'available' && !variantUnknown && comparableMedian && o.matchLevel !== 'low' && o.price <= comparableMedian * .65;
         const priceSignal = lowPrice ? `<span class="chip warn" title="${U.toFa(Math.round((1 - o.price / comparableMedian) * 100))}٪ پایین‌تر از میانهٔ قیمت‌های همسان؛ شرایط فروش و موجودی را بررسی کنید.">قیمت غیرمعمول</span>` : '';
-        const offerLink = o.sellerUrl ? `<a class="offer-link" href="${U.esc(o.sellerUrl)}" target="_blank" rel="noopener noreferrer" title="بازکردن صفحهٔ فروشنده" aria-label="بازکردن صفحهٔ فروشنده">${icon('link')}</a>` : '';
+        const offerLink = o.sellerUrl ? `<a class="offer-link" data-offer-link="true" href="${U.esc(o.sellerUrl)}" target="_blank" rel="noopener noreferrer" title="بازکردن صفحهٔ فروشنده" aria-label="بازکردن صفحهٔ فروشنده">${icon('link')}</a>` : '';
         const productTitle = S.freeSearch ? `<div class="free-search-product-title">${U.esc(o.matchTitle || S.searchQuery)}</div>` : '';
         const bestBadge = !S.freeSearch && o.availabilityStatus === 'available' && !variantUnknown && o.price === bestPrice && o.matchLevel !== 'low' ? '<span class="chip good">ارزان‌ترین</span>' : '';
         h += `<article class="card offer ${bestBadge ? 'best' : ''}">${productTitle}<div class="offer-top-row"><div class="offer-seller-group"><b>${U.esc(o.seller)}</b>${bestBadge}<span class="offer-diff">${dd}</span>${priceSignal}${infoTags}</div>${offerLink}</div><div class="offer-bottom-row"><div class="offer-source-score"><span class="offer-source">${icon(source?.icon || 'global', 15)}<span>${U.esc(source?.label || o.sourceId)} · ${checked}</span></span>${pct ? `<span class="chip ${tone} match-score" title="${pct}" aria-label="${pct}">${pct}</span>` : ''}${evidenceDetails}</div><strong class="offer-price">${money(o.price, 14)}</strong></div>${deliveredTotal}</article>`;
@@ -995,6 +995,16 @@ svg text{font-family:inherit}
     $('#body').addEventListener('scroll', () => { const t = $('#body').scrollTop, pn = $('#panel'); if (t > 60) pn.classList.add('compact'); else if (t < 8) pn.classList.remove('compact'); });
     $('#min').onclick = () => setOpen(false); $('#close').onclick = () => { host.style.display = 'none'; };
     root.addEventListener('click', async e => {
+      const offerLink = e.target.closest('a[data-offer-link]');
+      if (offerLink && e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+        e.preventDefault();
+        try {
+          const result = await Ext.runtime.sendMessage({ type: 'ghafel:open-offer-link', url: offerLink.href });
+          if (result?.opened) return;
+        } catch {}
+        window.open(offerLink.href, '_blank', 'noopener');
+        return;
+      }
       const t = e.target.closest('[data-tab],[data-act],[data-range],[data-rm],[data-collection-icon],[data-source-filter]'); if (!t) return;
       if (t.dataset.collectionIcon) {
         e.preventDefault();

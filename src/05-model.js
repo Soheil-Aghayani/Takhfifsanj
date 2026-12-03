@@ -38,11 +38,51 @@ const Model = (() => {
     .filter(item => typeof item === 'string')
     .map(item => item.trim())
     .filter(Boolean))];
-  function matchFeedbackKey(offer) {
+  function matchFeedbackUrlKey(raw) {
+    const safe = safeHttpUrl(raw);
+    if (!safe) return '';
+    try {
+      const url = new URL(safe), params = [];
+      const stableParams = /^(?:itemid|exid|product_id|productid|sku|uid|variant_id|color|size)$/i;
+      for (const [key, value] of url.searchParams) if (stableParams.test(key)) params.push([key.toLowerCase(), value.trim().toLowerCase()]);
+      params.sort(([ak, av], [bk, bv]) => ak.localeCompare(bk) || av.localeCompare(bv));
+      return url.hostname.toLowerCase().replace(/^www\./, '') + url.pathname.replace(/\/+$/, '').toLowerCase() +
+        (params.length ? '?' + params.map(([key, value]) => `${key}=${encodeURIComponent(value)}`).join('&') : '');
+    } catch { return ''; }
+  }
+  function matchFeedbackVariantKey(offer) {
+    const raw = [offer?.variantTitle, offer?.matchTitle].filter(Boolean).join(' ');
+    try {
+      if (typeof Match !== 'undefined') {
+        const colors = Match.colors(raw).sort();
+        const specs = Match.specs(raw);
+        const hasNormalizedLength = specs.length?.size;
+        const dimensions = Object.keys(specs).filter(unit => !hasNormalizedLength || !['cm', 'mm'].includes(unit)).sort()
+          .map(unit => `${unit}:${[...specs[unit]].sort((a, b) => a - b).join(',')}`);
+        const signature = [...colors.map(color => `color:${color}`), ...dimensions].join('|');
+        if (signature) return signature;
+      }
+    } catch {}
+    return U.compact(offer?.variantTitle || '');
+  }
+  function matchFeedbackLegacyKey(offer) {
     const sourceId = String(offer?.sourceId || '').trim().toLowerCase();
     const title = U.compact(offer?.matchTitle || '');
     if (title) return sourceId + '|title|' + title;
     return sourceId + '|product|' + String(offer?.productId || '').trim() + '|seller|' + U.compact(offer?.seller || '');
+  }
+  function matchFeedbackKey(offer) {
+    const sourceId = String(offer?.sourceId || '').trim().toLowerCase();
+    const candidateId = String(offer?.candidateId || '').trim();
+    const urlKey = matchFeedbackUrlKey(offer?.sellerUrl);
+    const identity = candidateId ? `id:${candidateId}` : urlKey ? `url:${urlKey}` : '';
+    if (!identity) return matchFeedbackLegacyKey(offer);
+    const variant = matchFeedbackVariantKey(offer);
+    return `${sourceId}|candidate|${identity}${variant ? '|variant|' + variant : ''}`;
+  }
+  function matchFeedbackKeys(offer) {
+    const current = matchFeedbackKey(offer), legacy = matchFeedbackLegacyKey(offer);
+    return current === legacy ? [current] : [current, legacy];
   }
   function matchFeedbackRecord(productKey, productTitle, offer, verdict, details = {}) {
     const reason = verdict === 'wrong' ? matchFeedbackReason(details.reason) : '';
@@ -61,6 +101,7 @@ const Model = (() => {
   function offer(o) {
     return {
       sourceId: o.sourceId,               // data source module
+      candidateId: String(o.candidateId || '').slice(0, 200), // Stable identity from the marketplace result, not the current page.
       productId: o.productId || '',
       seller: o.seller || '',             // Seller name
       sellerKey: o.sellerKey || '',       // known-store host key when recognised
@@ -86,5 +127,5 @@ const Model = (() => {
     return { t: o.t, day: o.day || '', price: o.price, rrp: o.rrp ?? null, seller: o.seller || '', warranty: o.warranty || '',
       marketable: o.marketable !== false, source: o.source, kind: o.kind || 'selling_price', currency: 'IRT' };
   }
-  return { product, offer, point, matchFeedbackKey, matchFeedbackRecord, MATCH_FEEDBACK_REASONS, matchFeedbackReason };
+  return { product, offer, point, matchFeedbackKey, matchFeedbackKeys, matchFeedbackRecord, MATCH_FEEDBACK_REASONS, matchFeedbackReason };
 })();

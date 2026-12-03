@@ -37,6 +37,8 @@ const NETWORK_ALLOWED_HOSTS = Object.freeze([
   'emalls.ir', 'services.basalam.com', 'basalam.com', 'apix.snappshop.ir',
   'qcommercegw.tapsi.shop'
 ]);
+const TOROB_REQUEST_MIN_GAP_MS = 1000;
+const TOROB_HTTP_490_COOLDOWN_MS = 30 * 60 * 1000;
 
 
 // ---- 01-util.js ----
@@ -132,6 +134,7 @@ const Log = (() => {
 const Store = (() => {
   const KEY = 'ghafel13:db';
   const HISTORY_COOLDOWN_KEY = 'ghafel13:history-cooldown';
+  const TOROB_COOLDOWN_KEY = 'ghafel13:torob-cooldown';
   const DEFAULT = () => ({
     v: 2, matchFeedback: [],
     settings: {
@@ -192,6 +195,17 @@ const Store = (() => {
     try { if (hasGM()) { await GM_setValue(HISTORY_COOLDOWN_KEY, value); return; } localStorage.setItem(HISTORY_COOLDOWN_KEY, String(value)); }
     catch (e) { Log.warn('store', 'history cooldown save failed: ' + e.message); }
   }
+  async function getTorobCooldown() {
+    try {
+      const value = hasGM() ? await GM_getValue(TOROB_COOLDOWN_KEY, 0) : localStorage.getItem(TOROB_COOLDOWN_KEY);
+      const until = Number(value); return Number.isFinite(until) ? until : 0;
+    } catch { return 0; }
+  }
+  async function setTorobCooldown(until) {
+    const value = Math.max(0, Number(until) || 0);
+    try { if (hasGM()) { await GM_setValue(TOROB_COOLDOWN_KEY, value); return; } localStorage.setItem(TOROB_COOLDOWN_KEY, String(value)); }
+    catch (e) { Log.warn('store', 'Torob cooldown save failed: ' + e.message); }
+  }
 
   function touchProduct(key, init) {
     const d = get();
@@ -211,15 +225,15 @@ const Store = (() => {
     return true;
   }
   function matchFeedbackFor(productKey, offer) {
-    const candidateKey = Model.matchFeedbackKey(offer).slice(0, 600);
-    return get().matchFeedback.find(item => item.productKey === String(productKey || '') && item.candidateKey === candidateKey) || null;
+    const candidateKeys = new Set(Model.matchFeedbackKeys(offer).map(key => key.slice(0, 600)));
+    return get().matchFeedback.find(item => item.productKey === String(productKey || '') && candidateKeys.has(item.candidateKey)) || null;
   }
   function setMatchFeedback(productKey, productTitle, offer, verdict, details = {}) {
     if (!productKey || !offer) return null;
     if (verdict === 'wrong' && !Model.matchFeedbackReason(details.reason)) return null;
     productKey = String(productKey);
-    const candidateKey = Model.matchFeedbackKey(offer).slice(0, 600), records = get().matchFeedback;
-    const kept = records.filter(item => item.productKey !== productKey || item.candidateKey !== candidateKey);
+    const candidateKeys = new Set(Model.matchFeedbackKeys(offer).map(key => key.slice(0, 600))), records = get().matchFeedback;
+    const kept = records.filter(item => item.productKey !== productKey || !candidateKeys.has(item.candidateKey));
     if (verdict !== 'correct' && verdict !== 'wrong') {
       db.matchFeedback = kept; save(); return null;
     }
@@ -232,7 +246,7 @@ const Store = (() => {
   }
   function clearMatchFeedback() { db.matchFeedback = []; save(); }
   function reset() { db = DEFAULT(); save(); }
-  return { load, get, save, touchProduct, recordLocal, matchFeedbackFor, setMatchFeedback, clearMatchFeedback, getHistoryCooldown, setHistoryCooldown, reset, DEFAULT, KEY };
+  return { load, get, save, touchProduct, recordLocal, matchFeedbackFor, setMatchFeedback, clearMatchFeedback, getHistoryCooldown, setHistoryCooldown, getTorobCooldown, setTorobCooldown, reset, DEFAULT, KEY };
 })();
 
 
@@ -339,11 +353,51 @@ const Model = (() => {
     .filter(item => typeof item === 'string')
     .map(item => item.trim())
     .filter(Boolean))];
-  function matchFeedbackKey(offer) {
+  function matchFeedbackUrlKey(raw) {
+    const safe = safeHttpUrl(raw);
+    if (!safe) return '';
+    try {
+      const url = new URL(safe), params = [];
+      const stableParams = /^(?:itemid|exid|product_id|productid|sku|uid|variant_id|color|size)$/i;
+      for (const [key, value] of url.searchParams) if (stableParams.test(key)) params.push([key.toLowerCase(), value.trim().toLowerCase()]);
+      params.sort(([ak, av], [bk, bv]) => ak.localeCompare(bk) || av.localeCompare(bv));
+      return url.hostname.toLowerCase().replace(/^www\./, '') + url.pathname.replace(/\/+$/, '').toLowerCase() +
+        (params.length ? '?' + params.map(([key, value]) => `${key}=${encodeURIComponent(value)}`).join('&') : '');
+    } catch { return ''; }
+  }
+  function matchFeedbackVariantKey(offer) {
+    const raw = [offer?.variantTitle, offer?.matchTitle].filter(Boolean).join(' ');
+    try {
+      if (typeof Match !== 'undefined') {
+        const colors = Match.colors(raw).sort();
+        const specs = Match.specs(raw);
+        const hasNormalizedLength = specs.length?.size;
+        const dimensions = Object.keys(specs).filter(unit => !hasNormalizedLength || !['cm', 'mm'].includes(unit)).sort()
+          .map(unit => `${unit}:${[...specs[unit]].sort((a, b) => a - b).join(',')}`);
+        const signature = [...colors.map(color => `color:${color}`), ...dimensions].join('|');
+        if (signature) return signature;
+      }
+    } catch {}
+    return U.compact(offer?.variantTitle || '');
+  }
+  function matchFeedbackLegacyKey(offer) {
     const sourceId = String(offer?.sourceId || '').trim().toLowerCase();
     const title = U.compact(offer?.matchTitle || '');
     if (title) return sourceId + '|title|' + title;
     return sourceId + '|product|' + String(offer?.productId || '').trim() + '|seller|' + U.compact(offer?.seller || '');
+  }
+  function matchFeedbackKey(offer) {
+    const sourceId = String(offer?.sourceId || '').trim().toLowerCase();
+    const candidateId = String(offer?.candidateId || '').trim();
+    const urlKey = matchFeedbackUrlKey(offer?.sellerUrl);
+    const identity = candidateId ? `id:${candidateId}` : urlKey ? `url:${urlKey}` : '';
+    if (!identity) return matchFeedbackLegacyKey(offer);
+    const variant = matchFeedbackVariantKey(offer);
+    return `${sourceId}|candidate|${identity}${variant ? '|variant|' + variant : ''}`;
+  }
+  function matchFeedbackKeys(offer) {
+    const current = matchFeedbackKey(offer), legacy = matchFeedbackLegacyKey(offer);
+    return current === legacy ? [current] : [current, legacy];
   }
   function matchFeedbackRecord(productKey, productTitle, offer, verdict, details = {}) {
     const reason = verdict === 'wrong' ? matchFeedbackReason(details.reason) : '';
@@ -362,6 +416,7 @@ const Model = (() => {
   function offer(o) {
     return {
       sourceId: o.sourceId,               // data source module
+      candidateId: String(o.candidateId || '').slice(0, 200), // Stable identity from the marketplace result, not the current page.
       productId: o.productId || '',
       seller: o.seller || '',             // Seller name
       sellerKey: o.sellerKey || '',       // known-store host key when recognised
@@ -387,7 +442,7 @@ const Model = (() => {
     return { t: o.t, day: o.day || '', price: o.price, rrp: o.rrp ?? null, seller: o.seller || '', warranty: o.warranty || '',
       marketable: o.marketable !== false, source: o.source, kind: o.kind || 'selling_price', currency: 'IRT' };
   }
-  return { product, offer, point, matchFeedbackKey, matchFeedbackRecord, MATCH_FEEDBACK_REASONS, matchFeedbackReason };
+  return { product, offer, point, matchFeedbackKey, matchFeedbackKeys, matchFeedbackRecord, MATCH_FEEDBACK_REASONS, matchFeedbackReason };
 })();
 
 
@@ -779,7 +834,7 @@ const Match = (() => {
     if (!expected.length) return { status: 'not-applicable', expected, found: [] };
     const found = colors(candidateTitle);
     if (!found.length) return { status: 'unknown', expected, found };
-    return { status: found.some(color => expected.includes(color)) ? 'matched' : 'mismatch', expected, found };
+    return { status: found.every(color => expected.includes(color)) ? 'matched' : 'mismatch', expected, found };
   }
   function productTypeMismatch(source, candidate, strict) {
     const expected = productTypes(source), found = productTypes(candidate);
@@ -932,6 +987,8 @@ const Match = (() => {
 /* ===== Sources: independent modules. A failing source never disables the others. ===== */
 const Sources = (() => {
   const TOROB_REF = 'https://torob.com/';
+  const getTorobCooldown = () => typeof Store !== 'undefined' && Store.getTorobCooldown ? Store.getTorobCooldown() : Promise.resolve(0);
+  const saveTorobCooldown = until => typeof Store !== 'undefined' && Store.setTorobCooldown ? Store.setTorobCooldown(until) : Promise.resolve();
   const DK_REF = 'https://www.digikala.com/';
   const SEARCH_QUERY_NOISE = new Set(['مخصوص', 'مدل', 'قیمت', 'خرید', 'ارزان', 'ارزانترین', 'اورجینال', 'اصل', 'مناسب', 'و', 'با', 'از', 'برای', 'در', 'به']);
   const TOROB_FREE_SEARCH_PRODUCT_LIMIT = 10;
@@ -1127,7 +1184,7 @@ const Sources = (() => {
         ].map(value => value.trim()).filter(Boolean))];
         const details = marketOfferDetails({ ...s, ...more }, { shippingInfo, warrantyInfo });
         const variantUnverified = !freeSearch && ev.flags.includes('variant-unverified');
-        return Model.offer({ sourceId: 'torob', productId: prod.id, seller: key ? (Extract.KNOWN[key][0] || key) : shop, sellerKey: key || '', sellerUrl: String(s.page_url || s.redirect_url || s.product_url || s.url || ''), price: Number(s.price ?? s.price_value),
+        return Model.offer({ sourceId: 'torob', candidateId: String(base.random_key || ''), productId: prod.id, seller: key ? (Extract.KNOWN[key][0] || key) : shop, sellerKey: key || '', sellerUrl: String(s.page_url || s.redirect_url || s.product_url || s.url || ''), price: Number(s.price ?? s.price_value),
           ts, dataSource: 'torob:base-product/sellers', matchConfidence: freeSearch || variantUnverified ? null : ev.score, matchLevel: freeSearch ? '' : variantUnverified ? 'medium' : ev.level, matchTitle: baseTitle, flags: freeSearch ? [] : ev.flags, ...details });
       });
       if (excluded) Log.info('torob', `${excluded} صفحهٔ فروش نامرتبط حذف شد`);
@@ -1141,17 +1198,39 @@ const Sources = (() => {
     async fetch(prod, { query, pickKey, freeSearch = false } = {}) {
       const tried = [], nearMiss = new Map(), rejected = new Set(), byKey = new Map();
       const qs = torob.queries(prod, query);
-      const responses = await Promise.all(qs.map(async (q, index) => {
-        try { return { q, index, res: await torob.search(q) }; }
-        catch (error) { return { q, index, error }; }
-      }));
+      const cooldownUntil = await getTorobCooldown();
+      if (cooldownUntil > Date.now()) {
+        const minutes = Math.ceil((cooldownUntil - Date.now()) / 60000);
+        const error = new Error(`ترب موقتاً درخواست‌ها را محدود کرده؛ جست‌وجو تا ${U.toFa(minutes)} دقیقهٔ دیگر متوقف است.`);
+        error.torobCooldown = true;
+        throw error;
+      }
+      const responses = [];
+      for (let index = 0; index < qs.length; index++) {
+        const q = qs[index];
+        try { responses.push({ q, index, res: await torob.search(q) }); }
+        catch (error) {
+          responses.push({ q, index, error });
+          if (error.status === 490 || error.torobCooldown) {
+            const until = Math.max(Date.now() + TOROB_HTTP_490_COOLDOWN_MS, Date.now() + Number(error.retryAfterMs || 0));
+            await saveTorobCooldown(until);
+            Log.warn('torob', 'ادامهٔ جست‌وجو برای ۳۰ دقیقه متوقف شد تا محدودیت موقت ترب تشدید نشود');
+            break;
+          }
+        }
+      }
       const rank = { high: 0, medium: 1, low: 2 };
       const variantRank = candidate => candidate.ev.flags.includes('variant-unverified') ? 1 : 0;
       const compareCandidates = (a, b) => variantRank(a) - variantRank(b) || rank[a.ev.level] - rank[b.ev.level] || b.ev.score - a.ev.score || a.queryIndex - b.queryIndex || Number(a.r.price) - Number(b.r.price);
       let firstError = null, successfulSearches = 0;
       for (const item of responses) {
         tried.push(item.q);
-        if (item.error) { firstError ||= item.error; Log.warn('torob', 'جست‌وجوی مرحلهٔ ' + (item.index + 1) + ' ناموفق: ' + item.error.message); continue; }
+        if (item.error) {
+          if (item.error.status === 490 || item.error.torobCooldown) firstError = item.error;
+          else firstError ||= item.error;
+          Log.warn('torob', 'جست‌وجوی مرحلهٔ ' + (item.index + 1) + ' ناموفق: ' + item.error.message);
+          continue;
+        }
         successfulSearches++;
         const res = item.res;
         Log.info('torob', `«${item.q}» → ${res.results.length} نتیجه`);
@@ -1329,14 +1408,18 @@ const Sources = (() => {
       return url.protocol === 'https:' && allowedHosts.includes(host) ? url.href : '';
     } catch { return ''; }
   }
-  function strictMatch(prod, title) {
+  function strictMatch(prod, title, variantEvidence = '') {
     const titles = [...new Set([prod.title, ...(prod.altTitles || [])].filter(Boolean))];
     const aliases = [...new Set([
       ...(Array.isArray(prod.brandAliases) ? prod.brandAliases : [prod.brandAliases]),
       prod.brand, prod.brandEn, ...titles.flatMap(Match.brandFamilies)
     ].filter(Boolean))];
-    const matches = titles.map(source => Match.evaluate(source, title, { strict: true, brandAliases: aliases }));
-    return matches.sort((a, b) => Number(b.ok) - Number(a.ok) || b.score - a.score)[0] || Match.evaluate(prod.title || '', title, { strict: true, brandAliases: aliases });
+    const variantTitle = prod.variantTitle || prod.color || '';
+    const variantCheck = Match.variantCompatibility(variantTitle, [title, variantEvidence].filter(Boolean).join(' '));
+    if (variantCheck.status === 'mismatch') return { ok: false, score: 0, level: 'low', reasons: ['رنگ نتیجه با رنگ انتخاب‌شدهٔ صفحه متفاوت است'], flags: ['variant-mismatch'] };
+    const options = { strict: true, brandAliases: aliases, variantTitle };
+    const matches = titles.map(source => Match.evaluate(source, title, options));
+    return matches.sort((a, b) => Number(b.ok) - Number(a.ok) || b.score - a.score)[0] || Match.evaluate(prod.title || '', title, options);
   }
   function freeSearchMatch(query, title) {
     const queryTokens = U.tokens(query), titleTokens = U.tokens(title);
@@ -1365,20 +1448,21 @@ const Sources = (() => {
     const score = matched / queryTokens.length;
     return { ok: matched >= required, score, level: matched >= required ? 'high' : 'low', flags: [], reasons: [] };
   }
-  function marketMatchReason(prod, title) {
-    const ev = strictMatch(prod, title);
+  function marketMatchReason(prod, title, variantEvidence = '') {
+    const ev = strictMatch(prod, title, variantEvidence);
     return ev.reasons[0] || (ev.ok ? 'شباهت عنوان برای نمایش قیمت کافی نیست' : 'تطبیق دقیق مدل یا برند تأیید نشد');
   }
-  function mapMarketOffer(prod, row, { sourceId, title, price, seller, sellerUrl, allowedHosts, priceFactor = 1, dataSource, exclude, freeSearch = false, query = '', dedupeSellerKey = '', detailRow = row, offerDetails = {} } = {}) {
+  function mapMarketOffer(prod, row, { sourceId, candidateId, title, price, seller, sellerUrl, allowedHosts, priceFactor = 1, dataSource, exclude, freeSearch = false, query = '', dedupeSellerKey = '', detailRow = row, offerDetails = {}, variantEvidence = '' } = {}) {
     const name = String(title || '').trim(), url = safeMarketplaceUrl(sellerUrl, allowedHosts);
     if (!name || !url || (exclude && exclude(row, url))) return null;
     if (marketAvailabilityStatus(detailRow) === 'unavailable' || offerDetails.availabilityStatus === 'unavailable') return null;
     const amount = parsePrice(price) * priceFactor;
-    const ev = freeSearch ? freeSearchMatch(query, name) : strictMatch(prod, name);
+    const ev = freeSearch ? freeSearchMatch(query, name) : strictMatch(prod, name, variantEvidence);
     if (!(amount > 0) || !ev.ok || (!freeSearch && ev.score < 0.65)) return null;
     const storeName = String(seller || '').trim();
     const sellerKey = dedupeSellerKey || Extract.matchKnownSite(url) || Extract.matchKnownSite(storeName);
-    return Model.offer({ sourceId, productId: prod.id, seller: storeName || sourceId, sellerKey: sellerKey || '', sellerUrl: url, price: amount,
+    const stableCandidateId = String(candidateId || row?.candidateId || row?.product_id || row?.productId || row?.id || row?.hsin || row?.sku || '').trim();
+    return Model.offer({ sourceId, candidateId: stableCandidateId, productId: prod.id, seller: storeName || sourceId, sellerKey: sellerKey || '', sellerUrl: url, price: amount,
       ts: Date.now(), dataSource, matchConfidence: freeSearch ? null : ev.score, matchLevel: freeSearch ? '' : ev.level, matchTitle: name, flags: freeSearch ? [] : ev.flags,
       ...marketOfferDetails(detailRow, offerDetails) });
   }
@@ -1445,6 +1529,24 @@ const Sources = (() => {
     try { payload = JSON.parse(script[1]); } catch { return null; }
     const product = payload?.props?.pageProps?.product;
     if (!product || product.id == null) return null;
+    const rawVariants = Array.isArray(product.variants) ? product.variants
+      : product.variants && typeof product.variants === 'object' ? [product.variants] : [];
+    const variants = rawVariants.map(variant => {
+      const properties = (Array.isArray(variant?.properties) ? variant.properties : []).map(item => {
+        const key = String(item?.property?.title || item?.key || item?.title || '').trim();
+        const value = String(item?.value?.title || item?.value?.value || item?.value?.label || item?.value || '').trim();
+        return { key, value };
+      }).filter(item => item.value);
+      const colors = properties.filter(item => /^(?:رنگ|color|colour)$/i.test(U.normalize(item.key))).map(item => item.value);
+      const stock = variant?.stock == null || variant.stock === '' ? null : Number(variant.stock);
+      return {
+        id: String(variant?.id || ''),
+        title: properties.map(item => [item.key, item.value].filter(Boolean).join(' ')).join(' '),
+        color: colors.join(' '),
+        price: parsePrice(variant?.price),
+        stock: Number.isFinite(stock) ? stock : null
+      };
+    });
     const attributes = (Array.isArray(product.attributeGroups) ? product.attributeGroups : [])
       .flatMap(group => Array.isArray(group?.attributes) ? group.attributes : [])
       .map(item => [item?.title, item?.value, item?.unit].filter(Boolean).join(' '));
@@ -1455,7 +1557,8 @@ const Sources = (() => {
     return {
       id: String(product.id), title: String(product.title || ''), description: String(product.description || ''),
       detailText: [product.title, product.description, product.summary, ...attributes].filter(Boolean).join(' '),
-      saleable, availabilityStatus, hasVariants: product.hasSelectableVariation === true || (Array.isArray(product.variants) && product.variants.length > 1)
+      saleable, availabilityStatus, pagePrice: parsePrice(product.price || product.primaryPrice),
+      variants, hasVariants: product.hasSelectableVariation === true || variants.length > 1
     };
   }
   function basalamDescriptionModelConflict(product, description) {
@@ -1545,7 +1648,11 @@ const Sources = (() => {
             offerDetails: { availabilityStatus, stockInfo: availabilityStatus === 'available' ? ['موجود'] : [] } });
           if (!offer) { rejectCandidate(row?.name, marketMatchReason(prod, row?.name || '')); continue; }
           const sourceSpecs = Match.specs(prod.title || ''), titleSpecs = Match.specs(row?.name || '');
-          const needsDetails = availabilityStatus !== 'available' || Object.keys(sourceSpecs).some(unit => !titleSpecs[unit]);
+          const selectedVariant = prod.variantTitle || prod.color || '';
+          const selectedColors = Match.colors(selectedVariant);
+          const titleVariantStatus = Match.variantCompatibility(selectedVariant, row?.name || '').status;
+          const needsDetails = availabilityStatus !== 'available' || Object.keys(sourceSpecs).some(unit => !titleSpecs[unit]) ||
+            (selectedColors.length > 0 && titleVariantStatus === 'unknown');
           if (!freeSearch && needsDetails) {
             const key = id || url || String(row?.name || '');
             if (!queuedIds.has(key)) { queuedIds.add(key); detailQueue.push({ row, offer }); }
@@ -1562,14 +1669,37 @@ const Sources = (() => {
         try { details = await basalam.productDetails(candidate.row); }
         catch (error) { return { candidate, reason: 'جزئیات محصول دریافت نشد: ' + String(error?.message || error) }; }
         if (details.saleable !== true) return { candidate, reason: 'محصول در صفحهٔ باسلام ناموجود است یا وضعیت فروش روشن نیست' };
-        if (details.hasVariants) return { candidate, reason: 'گونهٔ انتخاب‌شدهٔ محصول باسلام مشخص نیست' };
-        const detailTitleMatch = strictMatch(prod, details.title);
+        const sourceVariant = prod.variantTitle || prod.color || '';
+        const sourceColors = Match.colors(sourceVariant);
+        let selectedVariant = null;
+        if (sourceColors.length) {
+          let colorVariants = details.variants.filter(variant => variant.color && Match.colors(variant.color).length);
+          if (!colorVariants.length && Match.colors(details.title).length) {
+            colorVariants = [{ id: '', title: '', color: details.title, price: details.pagePrice, stock: null }];
+          }
+          if (!colorVariants.length) return { candidate, reason: 'رنگ واریانت فروشنده در جزئیات باسلام مشخص نیست' };
+          const matchingVariants = colorVariants.filter(variant => Match.variantCompatibility(sourceVariant, variant.color).status === 'matched');
+          if (!matchingVariants.length) {
+            const found = [...new Set(colorVariants.flatMap(variant => Match.colors(variant.color)))].join('، ');
+            return { candidate, reason: `رنگ واریانت باسلام (${found || 'نامشخص'}) با رنگ انتخاب‌شدهٔ صفحه متفاوت است` };
+          }
+          const availableVariants = matchingVariants.filter(variant => variant.stock == null || variant.stock > 0);
+          if (!availableVariants.length) return { candidate, reason: 'واریانت هم‌رنگ در باسلام ناموجود است' };
+          selectedVariant = availableVariants.find(variant => variant.price > 0);
+          if (!selectedVariant && availableVariants.length === 1 && details.variants.length === 1) {
+            selectedVariant = { ...availableVariants[0], price: details.pagePrice };
+          }
+          if (!selectedVariant?.price) return { candidate, reason: 'قیمت واریانت هم‌رنگ در باسلام تأیید نشد' };
+        } else if (details.hasVariants) return { candidate, reason: 'گونهٔ انتخاب‌شدهٔ محصول باسلام مشخص نیست' };
+        const matchTitle = [details.title, selectedVariant?.title].filter(Boolean).join(' ');
+        const detailTitleMatch = strictMatch(prod, matchTitle);
         if (!detailTitleMatch.ok) return { candidate, reason: detailTitleMatch.reasons[0] || 'عنوان صفحهٔ جزئیات باسلام با محصول تطبیق ندارد' };
         if (basalamDescriptionModelConflict(prod, details.description)) return { candidate, reason: 'کد مدل در توضیحات باسلام با محصول صفحه متفاوت است' };
-        const specCheck = Match.specCompatibility(prod.title || '', details.detailText || '');
+        const specCheck = Match.specCompatibility(prod.title || '', [details.detailText, selectedVariant?.title].filter(Boolean).join(' '));
         if (specCheck.missing.length) return { candidate, reason: 'مشخصهٔ صریح محصول در جزئیات باسلام پیدا نشد' };
         if (!specCheck.ok) return { candidate, reason: 'مشخصهٔ محصول در جزئیات باسلام متفاوت است' };
-        return { candidate, offer: Model.offer({ ...candidate.offer, matchConfidence: detailTitleMatch.score, matchLevel: detailTitleMatch.level,
+        return { candidate, offer: Model.offer({ ...candidate.offer, price: selectedVariant ? selectedVariant.price * 0.1 : candidate.offer.price,
+          matchTitle, matchConfidence: detailTitleMatch.score, matchLevel: detailTitleMatch.level,
           flags: detailTitleMatch.flags, dataSource: 'basalam:guest-product-search+product-page', availabilityStatus: 'available', stockInfo: ['موجود'] }) };
       }));
       for (const result of verified) {
@@ -1694,13 +1824,14 @@ const Sources = (() => {
           const offer = mapMarketOffer(prod, product, {
             sourceId: 'tapsi_shop', title, price: product.finalPrice, seller: store.name || 'تپسی‌شاپ', sellerUrl: link,
             allowedHosts: ['tapsi.shop'], dataSource: 'tapsi:SearchView', freeSearch, query: q,
+            variantEvidence: [product.slug, product.color, product.colorName, product.variantTitle].filter(value => typeof value === 'string').join(' '),
             detailRow: { ...item, ...product }, offerDetails: {
               shippingInfo: deliveryBadges.map(value => `روش اعلام‌شدهٔ تپسی‌شاپ: ${value}`),
               stockInfo: product.availability === true || product.isAvailable === true ? ['موجود'] : []
             }
           });
           if (offer) offers.push(offer);
-          else { rejected++; if (!freeSearch && title && nearMiss.length < 3) nearMiss.push({ title, reason: marketMatchReason(prod, title) }); }
+          else { rejected++; if (!freeSearch && title && nearMiss.length < 3) nearMiss.push({ title, reason: marketMatchReason(prod, title, [product.slug, product.color, product.colorName, product.variantTitle].filter(value => typeof value === 'string').join(' ')) }); }
         }
       }
       return marketResult(offers, tried, rejected, freeSearch ? [] : nearMiss,
@@ -1718,7 +1849,7 @@ const Sources = (() => {
       const mk = v => { const pr = v.price || {}; return { variantId: String(v.id), title: (v.themes || []).map(t => t.value && t.value.title).filter(Boolean).join(' / '), price: toT(pr.selling_price), rrp: pr.discount_percent ? toT(pr.rrp_price) : null, discountPct: pr.discount_percent || 0, seller: v.seller?.title || '', warranty: v.warranty?.title_fa || '' }; };
       const all = vs.map(mk).filter(x => x.price > 0).sort((a, b) => a.price - b.price);
       const chosen = (variantId && all.find(x => x.variantId === String(variantId))) || null;
-      return { title: p.title_fa || '', titleEn: p.title_en || '', brand: p.brand?.title_fa || '', brandEn: p.brand?.title_en || '', variants: all, chosen, exact: !!chosen, lowest30dOfficial: toT(p.properties?.min_price_in_last_month) };
+      return { title: p.title_fa || '', titleEn: p.title_en || '', brand: p.brand?.title_fa || '', brandEn: p.brand?.title_en || '', variants: all, chosen, exact: !!chosen, marketable: p.status === 'marketable', lowest30dOfficial: toT(p.properties?.min_price_in_last_month) };
     },
     async product(pid, variantId) {
       const json = await Net.json(`https://api.digikala.com/product/v1/products/${pid}/`, DK_OPTS);
@@ -2371,7 +2502,7 @@ const Exporter = (() => {
     for (const x of (p?.local || [])) rows.push([key, p?.title || '', new Date(x.t).toISOString(), x.p, 'local', x.src || 'local']);
     return rows.map(r => r.map(q).join(',')).join('\n');
   }
-  const jsonAll = extra => JSON.stringify({ app: 'تخفیف‌سنج 15.2.59', exportedAt: new Date().toISOString(), db: Store.get(), ...extra }, null, 2);
+  const jsonAll = extra => JSON.stringify({ app: 'تخفیف‌سنج 15.2.63', exportedAt: new Date().toISOString(), db: Store.get(), ...extra }, null, 2);
   function matchFeedbackJson() {
     const seen = new Set(), samples = (Array.isArray(Store.get().matchFeedback) ? Store.get().matchFeedback : [])
       .filter(item => item && (item.verdict === 'correct' || item.verdict === 'wrong'))
@@ -2930,8 +3061,8 @@ svg text{font-family:inherit}
       const bestPrice = S.freeSearch || !eligibleBestPrices.length ? null : Math.min(...eligibleBestPrices);
       const shown = S.showAll ? offers : offers.slice(0, 5);
       if (S.table) {
-        if (S.freeSearch) h += '<table class="tb"><thead><tr><th>کالا</th><th>فروشنده</th><th>قیمت</th><th></th></tr></thead><tbody>' + shown.map(o => `<tr><td>${U.esc(o.matchTitle || S.searchQuery)}</td><td>${U.esc(o.seller)}</td><td><b>${money(o.price, 12)}</b></td><td>${o.sellerUrl ? `<a style="color:var(--acc)" href="${U.esc(o.sellerUrl)}" target="_blank" rel="noopener noreferrer" title="بازکردن صفحهٔ فروشنده" aria-label="بازکردن صفحهٔ فروشنده">${icon('link', 14, 'icon-sm')}</a>` : ''}</td></tr>`).join('') + '</tbody></table>';
-        else h += '<table class="tb">' + shown.map(o => { const variantUnknown = isOfferVariantUnverified(o), diff = o.availabilityStatus === 'available' && !variantUnknown && p.price ? (o.price - p.price) / p.price * 100 : null, pct = variantUnknown ? '' : matchPercent(o), tone = MATCH_SCORE_TONE[o.matchLevel] || '', stock = o.availabilityStatus === 'available' ? '' : `<span class="chip warn" title="موجودی از منبع فروش تأیید نشده">${icon('shield', 12)}نامشخص</span>`; return `<tr class="${o.price === bestPrice && o.matchLevel !== 'low' && o.availabilityStatus === 'available' && !variantUnknown ? 'best' : ''}"><td>${pct ? `<span class="chip ${tone} match-score" title="${pct}" aria-label="${pct}">${pct}</span> ` : ''}${U.esc(o.seller)} ${stock} ${offerVariantTag(o)}</td><td><b>${money(o.price, 12)}</b></td><td class="${diff != null && diff < -0.5 ? 'good' : diff > 0.5 ? 'bad' : 'muted'}">${diff == null ? '' : (diff < 0 ? '−' : diff > 0 ? '+' : '') + U.fmtPct(Math.abs(diff))}</td><td>${o.sellerUrl ? `<a style="color:var(--acc)" href="${U.esc(o.sellerUrl)}" target="_blank" rel="noopener noreferrer" title="بازکردن صفحهٔ فروشنده" aria-label="بازکردن صفحهٔ فروشنده">${icon('link', 14, 'icon-sm')}</a>` : ''}</td></tr>`; }).join('') + '</table>';
+        if (S.freeSearch) h += '<table class="tb"><thead><tr><th>کالا</th><th>فروشنده</th><th>قیمت</th><th></th></tr></thead><tbody>' + shown.map(o => `<tr><td>${U.esc(o.matchTitle || S.searchQuery)}</td><td>${U.esc(o.seller)}</td><td><b>${money(o.price, 12)}</b></td><td>${o.sellerUrl ? `<a data-offer-link="true" style="color:var(--acc)" href="${U.esc(o.sellerUrl)}" target="_blank" rel="noopener noreferrer" title="بازکردن صفحهٔ فروشنده" aria-label="بازکردن صفحهٔ فروشنده">${icon('link', 14, 'icon-sm')}</a>` : ''}</td></tr>`).join('') + '</tbody></table>';
+        else h += '<table class="tb">' + shown.map(o => { const variantUnknown = isOfferVariantUnverified(o), diff = o.availabilityStatus === 'available' && !variantUnknown && p.price ? (o.price - p.price) / p.price * 100 : null, pct = variantUnknown ? '' : matchPercent(o), tone = MATCH_SCORE_TONE[o.matchLevel] || '', stock = o.availabilityStatus === 'available' ? '' : `<span class="chip warn" title="موجودی از منبع فروش تأیید نشده">${icon('shield', 12)}نامشخص</span>`; return `<tr class="${o.price === bestPrice && o.matchLevel !== 'low' && o.availabilityStatus === 'available' && !variantUnknown ? 'best' : ''}"><td>${pct ? `<span class="chip ${tone} match-score" title="${pct}" aria-label="${pct}">${pct}</span> ` : ''}${U.esc(o.seller)} ${stock} ${offerVariantTag(o)}</td><td><b>${money(o.price, 12)}</b></td><td class="${diff != null && diff < -0.5 ? 'good' : diff > 0.5 ? 'bad' : 'muted'}">${diff == null ? '' : (diff < 0 ? '−' : diff > 0 ? '+' : '') + U.fmtPct(Math.abs(diff))}</td><td>${o.sellerUrl ? `<a data-offer-link="true" style="color:var(--acc)" href="${U.esc(o.sellerUrl)}" target="_blank" rel="noopener noreferrer" title="بازکردن صفحهٔ فروشنده" aria-label="بازکردن صفحهٔ فروشنده">${icon('link', 14, 'icon-sm')}</a>` : ''}</td></tr>`; }).join('') + '</table>';
       }
       else for (const o of shown) {
         const variantUnknown = isOfferVariantUnverified(o);
@@ -2945,7 +3076,7 @@ svg text{font-family:inherit}
           ? `<div class="offer-total-cost"><span class="offer-total-cost-label">${icon('bag', 12)}جمع با ارسال</span><strong>${money(o.price + o.shippingCost, 12)}</strong></div>` : '';
         const lowPrice = !S.freeSearch && o.availabilityStatus === 'available' && !variantUnknown && comparableMedian && o.matchLevel !== 'low' && o.price <= comparableMedian * .65;
         const priceSignal = lowPrice ? `<span class="chip warn" title="${U.toFa(Math.round((1 - o.price / comparableMedian) * 100))}٪ پایین‌تر از میانهٔ قیمت‌های همسان؛ شرایط فروش و موجودی را بررسی کنید.">قیمت غیرمعمول</span>` : '';
-        const offerLink = o.sellerUrl ? `<a class="offer-link" href="${U.esc(o.sellerUrl)}" target="_blank" rel="noopener noreferrer" title="بازکردن صفحهٔ فروشنده" aria-label="بازکردن صفحهٔ فروشنده">${icon('link')}</a>` : '';
+        const offerLink = o.sellerUrl ? `<a class="offer-link" data-offer-link="true" href="${U.esc(o.sellerUrl)}" target="_blank" rel="noopener noreferrer" title="بازکردن صفحهٔ فروشنده" aria-label="بازکردن صفحهٔ فروشنده">${icon('link')}</a>` : '';
         const productTitle = S.freeSearch ? `<div class="free-search-product-title">${U.esc(o.matchTitle || S.searchQuery)}</div>` : '';
         const bestBadge = !S.freeSearch && o.availabilityStatus === 'available' && !variantUnknown && o.price === bestPrice && o.matchLevel !== 'low' ? '<span class="chip good">ارزان‌ترین</span>' : '';
         h += `<article class="card offer ${bestBadge ? 'best' : ''}">${productTitle}<div class="offer-top-row"><div class="offer-seller-group"><b>${U.esc(o.seller)}</b>${bestBadge}<span class="offer-diff">${dd}</span>${priceSignal}${infoTags}</div>${offerLink}</div><div class="offer-bottom-row"><div class="offer-source-score"><span class="offer-source">${icon(source?.icon || 'global', 15)}<span>${U.esc(source?.label || o.sourceId)} · ${checked}</span></span>${pct ? `<span class="chip ${tone} match-score" title="${pct}" aria-label="${pct}">${pct}</span>` : ''}${evidenceDetails}</div><strong class="offer-price">${money(o.price, 14)}</strong></div>${deliveredTotal}</article>`;
@@ -3454,6 +3585,16 @@ svg text{font-family:inherit}
     $('#body').addEventListener('scroll', () => { const t = $('#body').scrollTop, pn = $('#panel'); if (t > 60) pn.classList.add('compact'); else if (t < 8) pn.classList.remove('compact'); });
     $('#min').onclick = () => setOpen(false); $('#close').onclick = () => { host.style.display = 'none'; };
     root.addEventListener('click', async e => {
+      const offerLink = e.target.closest('a[data-offer-link]');
+      if (offerLink && e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+        e.preventDefault();
+        try {
+          const result = await Ext.runtime.sendMessage({ type: 'ghafel:open-offer-link', url: offerLink.href });
+          if (result?.opened) return;
+        } catch {}
+        window.open(offerLink.href, '_blank', 'noopener');
+        return;
+      }
       const t = e.target.closest('[data-tab],[data-act],[data-range],[data-rm],[data-collection-icon],[data-source-filter]'); if (!t) return;
       if (t.dataset.collectionIcon) {
         e.preventDefault();
@@ -3680,7 +3821,7 @@ const Main = (() => {
     };
     const run = () => { try { check(); } catch (e) { Log.error('main', e.message); } };
     setTimeout(run, 600); setInterval(run, 1500);
-    Log.info('main', 'تخفیف‌سنج 15.2.59 آماده شد');
+    Log.info('main', 'تخفیف‌سنج 15.2.63 آماده شد');
   }
   return { init };
 })();

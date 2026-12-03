@@ -198,7 +198,7 @@ const Sources = (() => {
         ].map(value => value.trim()).filter(Boolean))];
         const details = marketOfferDetails({ ...s, ...more }, { shippingInfo, warrantyInfo });
         const variantUnverified = !freeSearch && ev.flags.includes('variant-unverified');
-        return Model.offer({ sourceId: 'torob', productId: prod.id, seller: key ? (Extract.KNOWN[key][0] || key) : shop, sellerKey: key || '', sellerUrl: String(s.page_url || s.redirect_url || s.product_url || s.url || ''), price: Number(s.price ?? s.price_value),
+        return Model.offer({ sourceId: 'torob', candidateId: String(base.random_key || ''), productId: prod.id, seller: key ? (Extract.KNOWN[key][0] || key) : shop, sellerKey: key || '', sellerUrl: String(s.page_url || s.redirect_url || s.product_url || s.url || ''), price: Number(s.price ?? s.price_value),
           ts, dataSource: 'torob:base-product/sellers', matchConfidence: freeSearch || variantUnverified ? null : ev.score, matchLevel: freeSearch ? '' : variantUnverified ? 'medium' : ev.level, matchTitle: baseTitle, flags: freeSearch ? [] : ev.flags, ...details });
       });
       if (excluded) Log.info('torob', `${excluded} صفحهٔ فروش نامرتبط حذف شد`);
@@ -466,7 +466,7 @@ const Sources = (() => {
     const ev = strictMatch(prod, title, variantEvidence);
     return ev.reasons[0] || (ev.ok ? 'شباهت عنوان برای نمایش قیمت کافی نیست' : 'تطبیق دقیق مدل یا برند تأیید نشد');
   }
-  function mapMarketOffer(prod, row, { sourceId, title, price, seller, sellerUrl, allowedHosts, priceFactor = 1, dataSource, exclude, freeSearch = false, query = '', dedupeSellerKey = '', detailRow = row, offerDetails = {}, variantEvidence = '' } = {}) {
+  function mapMarketOffer(prod, row, { sourceId, candidateId, title, price, seller, sellerUrl, allowedHosts, priceFactor = 1, dataSource, exclude, freeSearch = false, query = '', dedupeSellerKey = '', detailRow = row, offerDetails = {}, variantEvidence = '' } = {}) {
     const name = String(title || '').trim(), url = safeMarketplaceUrl(sellerUrl, allowedHosts);
     if (!name || !url || (exclude && exclude(row, url))) return null;
     if (marketAvailabilityStatus(detailRow) === 'unavailable' || offerDetails.availabilityStatus === 'unavailable') return null;
@@ -475,7 +475,8 @@ const Sources = (() => {
     if (!(amount > 0) || !ev.ok || (!freeSearch && ev.score < 0.65)) return null;
     const storeName = String(seller || '').trim();
     const sellerKey = dedupeSellerKey || Extract.matchKnownSite(url) || Extract.matchKnownSite(storeName);
-    return Model.offer({ sourceId, productId: prod.id, seller: storeName || sourceId, sellerKey: sellerKey || '', sellerUrl: url, price: amount,
+    const stableCandidateId = String(candidateId || row?.candidateId || row?.product_id || row?.productId || row?.id || row?.hsin || row?.sku || '').trim();
+    return Model.offer({ sourceId, candidateId: stableCandidateId, productId: prod.id, seller: storeName || sourceId, sellerKey: sellerKey || '', sellerUrl: url, price: amount,
       ts: Date.now(), dataSource, matchConfidence: freeSearch ? null : ev.score, matchLevel: freeSearch ? '' : ev.level, matchTitle: name, flags: freeSearch ? [] : ev.flags,
       ...marketOfferDetails(detailRow, offerDetails) });
   }
@@ -862,7 +863,7 @@ const Sources = (() => {
       const mk = v => { const pr = v.price || {}; return { variantId: String(v.id), title: (v.themes || []).map(t => t.value && t.value.title).filter(Boolean).join(' / '), price: toT(pr.selling_price), rrp: pr.discount_percent ? toT(pr.rrp_price) : null, discountPct: pr.discount_percent || 0, seller: v.seller?.title || '', warranty: v.warranty?.title_fa || '' }; };
       const all = vs.map(mk).filter(x => x.price > 0).sort((a, b) => a.price - b.price);
       const chosen = (variantId && all.find(x => x.variantId === String(variantId))) || null;
-      return { title: p.title_fa || '', titleEn: p.title_en || '', brand: p.brand?.title_fa || '', brandEn: p.brand?.title_en || '', variants: all, chosen, exact: !!chosen, lowest30dOfficial: toT(p.properties?.min_price_in_last_month) };
+      return { title: p.title_fa || '', titleEn: p.title_en || '', brand: p.brand?.title_fa || '', brandEn: p.brand?.title_en || '', variants: all, chosen, exact: !!chosen, marketable: p.status === 'marketable', lowest30dOfficial: toT(p.properties?.min_price_in_last_month) };
     },
     async product(pid, variantId) {
       const json = await Net.json(`https://api.digikala.com/product/v1/products/${pid}/`, DK_OPTS);

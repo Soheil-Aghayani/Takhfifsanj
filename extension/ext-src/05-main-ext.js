@@ -4,9 +4,15 @@ const Main = (() => {
     if (window.top !== window.self) return;
     if (window.__GHAFEL_PRO_EXT__) return; window.__GHAFEL_PRO_EXT__ = true;
     await Store.ready; await CreditGuard.verify();
-    document.addEventListener('keydown', e => { if (e.altKey && e.shiftKey && e.code === 'KeyG') { e.preventDefault(); UI.toggle(); } });
+    let suppressAutoPanel = false;
+    try { suppressAutoPanel = (await Ext.runtime.sendMessage({ type: 'ghafel:get-panel-suppression' }))?.suppressed === true; } catch {}
+    const togglePanel = () => {
+      if (!document.getElementById(UI.HOST_ID)) { UI.mount(); UI.setOpen(true); }
+      else UI.toggle();
+    };
+    document.addEventListener('keydown', e => { if (e.altKey && e.shiftKey && e.code === 'KeyG') { e.preventDefault(); togglePanel(); } });
     Ext.runtime.onMessage.addListener((msg, sender, sendResponse) => {
-      if (msg && msg.type === 'ghafel:toggle-panel') { UI.toggle(); return; }
+      if (msg && msg.type === 'ghafel:toggle-panel') { togglePanel(); return; }
       if (msg && msg.type === 'ghafel:read-product-snapshot') {
         try {
           if (!Extract.looksLikeProductPage()) { sendResponse({ product: null }); return; }
@@ -34,7 +40,7 @@ const Main = (() => {
     const check = () => {
       const should = !Store.get().settings.productPageOnly || Extract.looksLikeProductPage();
       const mounted = !!document.getElementById(UI.HOST_ID);
-      const justMounted = should && !mounted;
+      const justMounted = should && !mounted && !suppressAutoPanel;
       if (justMounted) UI.mount();
       if (!should && mounted) { UI.unmount(); cancelRefresh(); }
       const href = location.href, changed = href !== lastHref;
@@ -47,7 +53,7 @@ const Main = (() => {
     };
     const run = () => { try { check(); } catch (e) { Log.error('main', e.message); } };
     setTimeout(run, 600); setInterval(run, 1500);
-    Log.info('main', 'GHAFEL PRO 15.2.62 (Extension) آماده شد' + (CreditGuard.isOk() ? '' : ' — هشدار: اعتبار سازنده تغییر کرده است'));
+    Log.info('main', 'GHAFEL PRO 15.2.63 (Extension) آماده شد' + (CreditGuard.isOk() ? '' : ' — هشدار: اعتبار سازنده تغییر کرده است'));
   };
   return { init };
 })();

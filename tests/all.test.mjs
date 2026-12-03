@@ -124,7 +124,7 @@ test('match feedback: wrong offer hides only for that product variant and can be
     sellerUrl: 'https://basalam.com/mihome/product/51697120', price: 7800000, matchTitle: 'کابل انکر A8753 طول 1 متر' });
   api.App.state.product = { key: 'digikala:19225108', variantId: '92294865', title: 'کابل انکر A8753 طول 1.8 متر', variantTitle: 'مشکی' };
   api.App.state.freeSearch = false;
-  assert.equal(api.App.setMatchFeedback(offer, 'wrong').verdict, 'wrong');
+  assert.equal(api.App.setMatchFeedback(offer, 'wrong', 'spec').verdict, 'wrong');
   assert.equal(api.App.partitionMatchFeedback([offer]).visible.length, 0);
   assert.equal(api.App.partitionMatchFeedback([offer]).rejected.length, 1);
   api.App.state.product.variantId = 'another-variant';
@@ -132,6 +132,18 @@ test('match feedback: wrong offer hides only for that product variant and can be
   api.App.state.product.variantId = '92294865';
   assert.equal(api.App.setMatchFeedback(offer, null), null);
   assert.equal(api.App.partitionMatchFeedback([offer]).visible.length, 1);
+});
+
+test('match feedback: stable offer identity survives title edits but keeps recognized variants separate', () => {
+  const { api } = makeEnv(); api.Store.load();
+  const original = api.Model.offer({ sourceId: 'basalam', candidateId: '51697120', seller: 'mi home',
+    sellerUrl: 'https://basalam.com/mihome/product/51697120?utm_source=Torob', price: 7800000,
+    matchTitle: 'کابل انکر A8753 طول 1.8 متر رنگ مشکی' });
+  api.Store.setMatchFeedback('digikala:19225108|variant:92294865', 'کابل انکر مشکی', original, 'wrong', { reason: 'spec' });
+  const renamed = api.Model.offer({ ...original, candidateId: '51697120', matchTitle: 'کابل USB-C انکر مدل A8753، 180 سانتی‌متر، مشکی' });
+  const otherVariant = api.Model.offer({ ...original, candidateId: '51697120', matchTitle: 'کابل انکر A8753 طول 1.8 متر رنگ قرمز' });
+  assert.equal(api.Store.matchFeedbackFor('digikala:19225108|variant:92294865', renamed)?.verdict, 'wrong');
+  assert.equal(api.Store.matchFeedbackFor('digikala:19225108|variant:92294865', otherVariant), null);
 });
 
 test('match: code-free title similarity remains below model-backed scores', () => {
@@ -280,9 +292,9 @@ test('export/import CSV roundtrip; store rows are never imported as local', () =
 test('match-learning export contains only explicit labels and product titles, not user or listing identifiers', () => {
   const { api, w } = makeEnv(); api.Store.load();
   const offer = api.Model.offer({ sourceId: 'tapsi_shop', seller: 'فروشنده نمونه', sellerUrl: 'https://tapsi.shop/product/private-id/item', productId: 'private-id', price: 123000, matchTitle: 'کابل مدل A8753 طول 1.8 متر' });
-  api.Store.setMatchFeedback('digikala.com:19225108|variant:92294865', 'کابل انکر مدل A8753 طول 1.8 متر · مشکی', offer, 'wrong');
+  api.Store.setMatchFeedback('digikala.com:19225108|variant:92294865', 'کابل انکر مدل A8753 طول 1.8 متر · مشکی', offer, 'wrong', { reason: 'spec' });
   const exported = api.Exporter.matchFeedbackJson(), data = JSON.parse(exported);
-  assert.deepEqual(data.samples, [{ sourceId: 'tapsi_shop', sourceTitle: 'کابل انکر مدل A8753 طول 1.8 متر · مشکی', candidateTitle: 'کابل مدل A8753 طول 1.8 متر', verdict: 'wrong' }]);
+  assert.deepEqual(data.samples, [{ sourceId: 'tapsi_shop', sourceTitle: 'کابل انکر مدل A8753 طول 1.8 متر · مشکی', candidateTitle: 'کابل مدل A8753 طول 1.8 متر', verdict: 'wrong', reason: 'spec', evidence: [] }]);
   assert.doesNotMatch(exported, /private-id|19225108|92294865|tapsi\.shop|123000|فروشنده نمونه/);
   w.close();
 });
@@ -489,6 +501,7 @@ test('UI: exactly ONE panel host, mount is idempotent, every tab renders, legacy
   assert.equal(root.querySelectorAll('.offer-top-row').length, 3);
   assert.equal(root.querySelectorAll('.offer-bottom-row .offer-price').length, 3);
   assert.ok(root.querySelector('.offer-top-row .offer-link'));
+  assert.equal(root.querySelector('.offer-top-row .offer-link')?.dataset.offerLink, 'true');
   assert.doesNotMatch(root.querySelector('#body').textContent, /اطمینان تطبیق محصول در ترب|سابقهٔ قیمت کافی برای قضاوت|هزینهٔ ارسال و گارانتی در مقایسه لحاظ نشده/);
   assert.ok(![...root.querySelectorAll('.offer')].some(e => e.textContent.includes('TWSDX')) && !root.innerHTML.includes('2,590,000') && !root.innerHTML.includes('۲٬۵۹۰٬۰۰۰'));
   assert.ok(root.querySelector('details.rejected-results')); assert.equal(root.querySelector('details.rejected-results').open, false);
@@ -497,22 +510,22 @@ test('UI: exactly ONE panel host, mount is idempotent, every tab renders, legacy
     assert.match(card.querySelector('.match-score')?.textContent || '', /^[۰-۹]+٪$/);
   }
   assert.doesNotMatch(root.querySelector('#body').textContent, /تطبیق احتمالی|تطبیق قوی|تطبیق نامطمئن/);
-  const emallsCard = [...root.querySelectorAll('.offer')].find(card => card.querySelector('.offer-info'));
-  const shipping = emallsCard.querySelector('.offer-info'); assert.ok(shipping); assert.equal(shipping.open, false);
+  const emallsCard = [...root.querySelectorAll('.offer')].find(card => [...card.querySelectorAll('.offer-info summary')].some(summary => summary.textContent.includes('روش ارسال')));
+  const shipping = [...emallsCard.querySelectorAll('.offer-info')].find(item => item.querySelector('summary')?.textContent.includes('روش ارسال')); assert.ok(shipping); assert.equal(shipping.open, false);
   shipping.open = true; assert.match(shipping.querySelector('.offer-info-body').textContent, /پست.*تیپاکس.*ارسال رایگان/);
   const offerInfo = [...emallsCard.querySelectorAll('.offer-info')];
-  assert.deepEqual(offerInfo.map(item => item.querySelector('summary').textContent.trim()).sort(), ['گارانتی', 'هزینهٔ ارسال', 'روش ارسال'].sort());
+  assert.deepEqual(offerInfo.map(item => item.querySelector('summary').textContent.trim()).sort(), ['گارانتی', 'هزینهٔ ارسال', 'روش ارسال', 'موجودی نامشخص'].sort());
   const shippingCostInfo = offerInfo.find(item => item.querySelector('summary').textContent.includes('هزینهٔ ارسال'));
   assert.match(shippingCostInfo.querySelector('.offer-info-body').textContent, /ارسال رایگان/);
-  const bareCard = [...root.querySelectorAll('.offer')].find(card => !card.querySelector('.offer-info'));
-  assert.equal(bareCard.querySelectorAll('.offer-info').length, 0);
+  const bareCard = [...root.querySelectorAll('.offer')].find(card => ![...card.querySelectorAll('.offer-info summary')].some(summary => /روش ارسال|گارانتی|هزینهٔ ارسال/.test(summary.textContent)));
+  assert.ok(bareCard); assert.ok([...bareCard.querySelectorAll('.offer-info summary')].every(summary => summary.textContent.includes('موجودی نامشخص')));
   const originalOffers = api.App.state.offers;
   const exemplar = originalOffers[0];
   api.App.state.offers = [
-    { ...exemplar, seller: 'فروشنده الف', price: 1200000 },
-    { ...exemplar, seller: 'فروشنده ب', price: 1100000 },
-    { ...exemplar, seller: 'فروشنده پ', price: 1300000 },
-    { ...exemplar, seller: 'فروشنده ت', price: 600000 }
+    { ...exemplar, seller: 'فروشنده الف', price: 1200000, availabilityStatus: 'available' },
+    { ...exemplar, seller: 'فروشنده ب', price: 1100000, availabilityStatus: 'available' },
+    { ...exemplar, seller: 'فروشنده پ', price: 1300000, availabilityStatus: 'available' },
+    { ...exemplar, seller: 'فروشنده ت', price: 600000, availabilityStatus: 'available' }
   ];
   api.UI.render();
   assert.ok([...root.querySelectorAll('.offer .chip.warn')].some(chip => chip.textContent.includes('قیمت غیرمعمول')));
@@ -614,12 +627,12 @@ test('torob: searches every query, deduplicates product candidates and reports t
     { name1: 'گوشی سامسونگ Galaxy A26 ظرفیت 256 گیگابایت', name2: '' }
   ), false);
   api.Store.load(); torobOnly(api); await api.App.refreshProduct(); await api.App.runCompare();
-  const t = api.App.state.sources.torob; assert.equal(t.status, 'ok'); assert.ok(t.tried.length > 1); assert.equal(urls.filter(u => u.includes('base-product/search')).length, t.tried.length); assert.ok(t.tried.some(q => /آپولو|apollo/i.test(q))); assert.match(t.query, /yrb22/); assert.equal(t.candidates.length, 2); assert.equal(t.candidates.filter(c => c.title.includes('مشکی')).length, 1); assert.equal(t.candidates.filter(c => c.title.includes('سفید')).length, 1); assert.equal(api.App.state.offers.length, 3); w.close();
+  const t = api.App.state.sources.torob; assert.equal(t.status, 'ok'); assert.ok(t.tried.length > 1); assert.equal(urls.filter(u => u.includes('base-product/search')).length, t.tried.length); assert.ok(t.tried.some(q => /آپولو|apollo/i.test(q))); assert.match(t.query, /yrb22/); assert.equal(t.candidates.length, 1); assert.equal(t.candidates.filter(c => c.title.includes('مشکی')).length, 1); assert.equal(t.candidates.filter(c => c.title.includes('سفید')).length, 0); assert.equal(api.App.state.offers.length, 3); w.close();
 });
 
 test('torob: candidate switch replaces only Torob offers; manual query overrides the ladder', async () => {
   const searches = [];
-  const gm = routeBy(u => { if (u.includes('base-product/search')) { searches.push(u); return { body: { search_id: 's', results: [CAND('مشکی', 2100000, 'k1'), CAND('سفید', 2300000, 'k2')] } }; }
+  const gm = routeBy(u => { if (u.includes('base-product/search')) { searches.push(u); return { body: { search_id: 's', results: [CAND('مشکی 30 میلیمتر', 2100000, 'k1'), CAND('مشکی 40 میلیمتر', 2300000, 'k2')] } }; }
     if (u.includes('prk=k1')) return { body: { results: [{ shop_name: 'A', price: 2000000, page_url: 'https://torob.com/r/a' }] } };
     if (u.includes('prk=k2')) return { body: { results: [{ shop_name: 'B', price: 2250000, page_url: 'https://torob.com/r/b' }] } }; return null; });
   const { api, w } = makeEnv(BUYBOX, undefined, { GM_xmlhttpRequest: gm });
@@ -683,7 +696,7 @@ test('UI v14: tab memory, table view, edge snap, shortcut, manual search and vie
   assert.equal(host.style.left, '8px'); assert.equal(host.style.top, '290px');
   host.style.left = '0px'; host.style.top = '0px'; ev(pill, 'pointerdown', 10, 10); ev(pill, 'pointermove', 1000, 300); ev(pill, 'pointerup', 1000, 300); assert.equal(host.style.left, '866px');
   const css = root.querySelector('style').textContent;
-  assert.ok(css.includes('height:84vh')); assert.equal(root.querySelector('#rs'), null);
+  assert.ok(css.includes('height:min(78vh,700px)')); assert.equal(root.querySelector('#rs'), null);
   w.document.dispatchEvent(new w.KeyboardEvent('keydown', { altKey: true, shiftKey: true, code: 'KeyG', bubbles: true }));
   api.Main.init(); w.document.dispatchEvent(new w.KeyboardEvent('keydown', { altKey: true, shiftKey: true, code: 'KeyG', bubbles: true }));
   assert.ok(root.querySelector('#panel').classList.contains('open'));

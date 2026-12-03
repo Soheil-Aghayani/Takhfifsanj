@@ -22,13 +22,13 @@ const CONTENT = [
 const BACKGROUND = [
   [SRC, '00-network.js'],
   [EXT, '00-shim.js'], [SRC, '01-util.js'], [SRC, '02-log.js'], [SRC, '05-model.js'], [SRC, '06-extract.js'], [SRC, '07-match.js'],
-  [EXT, '11-net-bg.js'], [EXT, '10-store-bg.js'], [SRC, '08-sources.js'], [EXT, '12-alerts-bg.js'], [EXT, '99-background.js']
+  [EXT, '11-net-bg.js'], [EXT, '10-store-bg.js'], [SRC, '08-sources.js'], [EXT, '12-alerts-bg.js'], [EXT, '13-tab-routing-bg.js'], [EXT, '99-background.js']
 ];
 
 fs.writeFileSync(path.join(root, 'dist', 'content.readable.js'), HEADER + `(function(){\n'use strict';\n${bundle(CONTENT)}\nMain.init();\n})();\n`);
 fs.writeFileSync(path.join(root, 'dist', 'background.readable.js'), HEADER + `(function(){\n'use strict';\n${bundle(BACKGROUND)}\n})();\n`);
 fs.writeFileSync(path.join(root, 'dist', 'content.test.js'), `(function(){\n'use strict';\n${bundle(CONTENT)}\nreturn {Ext,CreditGuard,U,Log,Model,Extract,Match,Store,Net,Sources,Analysis,App,Alerts,Exporter,UI,Main};\n})()`);
-fs.writeFileSync(path.join(root, 'dist', 'background.test.js'), `(function(){\n'use strict';\n${bundle(BACKGROUND.slice(0, -1))}\nreturn {Ext,U,Log,Model,Net,Sources,StoreBG,AlertsBG};\n})()`);
+fs.writeFileSync(path.join(root, 'dist', 'background.test.js'), `(function(){\n'use strict';\n${bundle(BACKGROUND.slice(0, -1))}\nreturn {Ext,U,Log,Model,Net,Sources,StoreBG,AlertsBG,ExtensionTabRoutingBG};\n})()`);
 
 // Minified/mangled build — this is what the manifests load by default. See docs/ANTI_TAMPER_FA.md for what this
 // does and does not protect against.

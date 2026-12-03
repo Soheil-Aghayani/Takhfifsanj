@@ -22,13 +22,13 @@ const Store = (() => {
     p.local.push({ t: ts, p: price, src: source, variantId: String(variantId || '') }); if (p.local.length > MAX_LOCAL) p.local.splice(0, p.local.length - MAX_LOCAL);
     return true;
   }
-  function matchFeedbackFor(productKey, offer) { const candidateKey = Model.matchFeedbackKey(offer).slice(0, 600); return db.matchFeedback.find(item => item.productKey === String(productKey || '') && item.candidateKey === candidateKey) || null; }
+  function matchFeedbackFor(productKey, offer) { const candidateKeys = new Set(Model.matchFeedbackKeys(offer).map(key => key.slice(0, 600))); return db.matchFeedback.find(item => item.productKey === String(productKey || '') && candidateKeys.has(item.candidateKey)) || null; }
   function setMatchFeedback(productKey, productTitle, offer, verdict, details = {}) {
     if (!productKey || !offer) return null;
     if (verdict === 'wrong' && !Model.matchFeedbackReason(details.reason)) return null;
     productKey = String(productKey);
-    const candidateKey = Model.matchFeedbackKey(offer).slice(0, 600);
-    const kept = db.matchFeedback.filter(item => item.productKey !== productKey || item.candidateKey !== candidateKey);
+    const candidateKeys = new Set(Model.matchFeedbackKeys(offer).map(key => key.slice(0, 600)));
+    const kept = db.matchFeedback.filter(item => item.productKey !== productKey || !candidateKeys.has(item.candidateKey));
     if (verdict !== 'correct' && verdict !== 'wrong') { db.matchFeedback = kept; save(); return null; }
     const entry = Model.matchFeedbackRecord(productKey, productTitle, offer, verdict, details);
     if (!entry) return null;
