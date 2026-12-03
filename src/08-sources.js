@@ -514,6 +514,24 @@ const Sources = (() => {
     try { payload = JSON.parse(script[1]); } catch { return null; }
     const product = payload?.props?.pageProps?.product;
     if (!product || product.id == null) return null;
+    const rawVariants = Array.isArray(product.variants) ? product.variants
+      : product.variants && typeof product.variants === 'object' ? [product.variants] : [];
+    const variants = rawVariants.map(variant => {
+      const properties = (Array.isArray(variant?.properties) ? variant.properties : []).map(item => {
+        const key = String(item?.property?.title || item?.key || item?.title || '').trim();
+        const value = String(item?.value?.title || item?.value?.value || item?.value?.label || item?.value || '').trim();
+        return { key, value };
+      }).filter(item => item.value);
+      const colors = properties.filter(item => /^(?:رنگ|color|colour)$/i.test(U.normalize(item.key))).map(item => item.value);
+      const stock = variant?.stock == null || variant.stock === '' ? null : Number(variant.stock);
+      return {
+        id: String(variant?.id || ''),
+        title: properties.map(item => [item.key, item.value].filter(Boolean).join(' ')).join(' '),
+        color: colors.join(' '),
+        price: parsePrice(variant?.price),
+        stock: Number.isFinite(stock) ? stock : null
+      };
+    });
     const attributes = (Array.isArray(product.attributeGroups) ? product.attributeGroups : [])
       .flatMap(group => Array.isArray(group?.attributes) ? group.attributes : [])
       .map(item => [item?.title, item?.value, item?.unit].filter(Boolean).join(' '));
@@ -524,7 +542,8 @@ const Sources = (() => {
     return {
       id: String(product.id), title: String(product.title || ''), description: String(product.description || ''),
       detailText: [product.title, product.description, product.summary, ...attributes].filter(Boolean).join(' '),
-      saleable, availabilityStatus, hasVariants: product.hasSelectableVariation === true || (Array.isArray(product.variants) && product.variants.length > 1)
+      saleable, availabilityStatus, pagePrice: parsePrice(product.price || product.primaryPrice),
+      variants, hasVariants: product.hasSelectableVariation === true || variants.length > 1
     };
   }
   function basalamDescriptionModelConflict(product, description) {
@@ -614,7 +633,11 @@ const Sources = (() => {
             offerDetails: { availabilityStatus, stockInfo: availabilityStatus === 'available' ? ['موجود'] : [] } });
           if (!offer) { rejectCandidate(row?.name, marketMatchReason(prod, row?.name || '')); continue; }
           const sourceSpecs = Match.specs(prod.title || ''), titleSpecs = Match.specs(row?.name || '');
-          const needsDetails = availabilityStatus !== 'available' || Object.keys(sourceSpecs).some(unit => !titleSpecs[unit]);
+          const selectedVariant = prod.variantTitle || prod.color || '';
+          const selectedColors = Match.colors(selectedVariant);
+          const titleVariantStatus = Match.variantCompatibility(selectedVariant, row?.name || '').status;
+          const needsDetails = availabilityStatus !== 'available' || Object.keys(sourceSpecs).some(unit => !titleSpecs[unit]) ||
+            (selectedColors.length > 0 && titleVariantStatus === 'unknown');
           if (!freeSearch && needsDetails) {
             const key = id || url || String(row?.name || '');
             if (!queuedIds.has(key)) { queuedIds.add(key); detailQueue.push({ row, offer }); }
@@ -631,14 +654,37 @@ const Sources = (() => {
         try { details = await basalam.productDetails(candidate.row); }
         catch (error) { return { candidate, reason: 'جزئیات محصول دریافت نشد: ' + String(error?.message || error) }; }
         if (details.saleable !== true) return { candidate, reason: 'محصول در صفحهٔ باسلام ناموجود است یا وضعیت فروش روشن نیست' };
-        if (details.hasVariants) return { candidate, reason: 'گونهٔ انتخاب‌شدهٔ محصول باسلام مشخص نیست' };
-        const detailTitleMatch = strictMatch(prod, details.title);
+        const sourceVariant = prod.variantTitle || prod.color || '';
+        const sourceColors = Match.colors(sourceVariant);
+        let selectedVariant = null;
+        if (sourceColors.length) {
+          let colorVariants = details.variants.filter(variant => variant.color && Match.colors(variant.color).length);
+          if (!colorVariants.length && Match.colors(details.title).length) {
+            colorVariants = [{ id: '', title: '', color: details.title, price: details.pagePrice, stock: null }];
+          }
+          if (!colorVariants.length) return { candidate, reason: 'رنگ واریانت فروشنده در جزئیات باسلام مشخص نیست' };
+          const matchingVariants = colorVariants.filter(variant => Match.variantCompatibility(sourceVariant, variant.color).status === 'matched');
+          if (!matchingVariants.length) {
+            const found = [...new Set(colorVariants.flatMap(variant => Match.colors(variant.color)))].join('، ');
+            return { candidate, reason: `رنگ واریانت باسلام (${found || 'نامشخص'}) با رنگ انتخاب‌شدهٔ صفحه متفاوت است` };
+          }
+          const availableVariants = matchingVariants.filter(variant => variant.stock == null || variant.stock > 0);
+          if (!availableVariants.length) return { candidate, reason: 'واریانت هم‌رنگ در باسلام ناموجود است' };
+          selectedVariant = availableVariants.find(variant => variant.price > 0);
+          if (!selectedVariant && availableVariants.length === 1 && details.variants.length === 1) {
+            selectedVariant = { ...availableVariants[0], price: details.pagePrice };
+          }
+          if (!selectedVariant?.price) return { candidate, reason: 'قیمت واریانت هم‌رنگ در باسلام تأیید نشد' };
+        } else if (details.hasVariants) return { candidate, reason: 'گونهٔ انتخاب‌شدهٔ محصول باسلام مشخص نیست' };
+        const matchTitle = [details.title, selectedVariant?.title].filter(Boolean).join(' ');
+        const detailTitleMatch = strictMatch(prod, matchTitle);
         if (!detailTitleMatch.ok) return { candidate, reason: detailTitleMatch.reasons[0] || 'عنوان صفحهٔ جزئیات باسلام با محصول تطبیق ندارد' };
         if (basalamDescriptionModelConflict(prod, details.description)) return { candidate, reason: 'کد مدل در توضیحات باسلام با محصول صفحه متفاوت است' };
-        const specCheck = Match.specCompatibility(prod.title || '', details.detailText || '');
+        const specCheck = Match.specCompatibility(prod.title || '', [details.detailText, selectedVariant?.title].filter(Boolean).join(' '));
         if (specCheck.missing.length) return { candidate, reason: 'مشخصهٔ صریح محصول در جزئیات باسلام پیدا نشد' };
         if (!specCheck.ok) return { candidate, reason: 'مشخصهٔ محصول در جزئیات باسلام متفاوت است' };
-        return { candidate, offer: Model.offer({ ...candidate.offer, matchConfidence: detailTitleMatch.score, matchLevel: detailTitleMatch.level,
+        return { candidate, offer: Model.offer({ ...candidate.offer, price: selectedVariant ? selectedVariant.price * 0.1 : candidate.offer.price,
+          matchTitle, matchConfidence: detailTitleMatch.score, matchLevel: detailTitleMatch.level,
           flags: detailTitleMatch.flags, dataSource: 'basalam:guest-product-search+product-page', availabilityStatus: 'available', stockInfo: ['موجود'] }) };
       }));
       for (const result of verified) {
