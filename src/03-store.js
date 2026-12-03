@@ -2,6 +2,7 @@
 const Store = (() => {
   const KEY = 'ghafel13:db';
   const HISTORY_COOLDOWN_KEY = 'ghafel13:history-cooldown';
+  const TOROB_COOLDOWN_KEY = 'ghafel13:torob-cooldown';
   const DEFAULT = () => ({
     v: 2, matchFeedback: [],
     settings: {
@@ -62,6 +63,17 @@ const Store = (() => {
     try { if (hasGM()) { await GM_setValue(HISTORY_COOLDOWN_KEY, value); return; } localStorage.setItem(HISTORY_COOLDOWN_KEY, String(value)); }
     catch (e) { Log.warn('store', 'history cooldown save failed: ' + e.message); }
   }
+  async function getTorobCooldown() {
+    try {
+      const value = hasGM() ? await GM_getValue(TOROB_COOLDOWN_KEY, 0) : localStorage.getItem(TOROB_COOLDOWN_KEY);
+      const until = Number(value); return Number.isFinite(until) ? until : 0;
+    } catch { return 0; }
+  }
+  async function setTorobCooldown(until) {
+    const value = Math.max(0, Number(until) || 0);
+    try { if (hasGM()) { await GM_setValue(TOROB_COOLDOWN_KEY, value); return; } localStorage.setItem(TOROB_COOLDOWN_KEY, String(value)); }
+    catch (e) { Log.warn('store', 'Torob cooldown save failed: ' + e.message); }
+  }
 
   function touchProduct(key, init) {
     const d = get();
@@ -102,5 +114,5 @@ const Store = (() => {
   }
   function clearMatchFeedback() { db.matchFeedback = []; save(); }
   function reset() { db = DEFAULT(); save(); }
-  return { load, get, save, touchProduct, recordLocal, matchFeedbackFor, setMatchFeedback, clearMatchFeedback, getHistoryCooldown, setHistoryCooldown, reset, DEFAULT, KEY };
+  return { load, get, save, touchProduct, recordLocal, matchFeedbackFor, setMatchFeedback, clearMatchFeedback, getHistoryCooldown, setHistoryCooldown, getTorobCooldown, setTorobCooldown, reset, DEFAULT, KEY };
 })();

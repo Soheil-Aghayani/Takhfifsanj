@@ -9,7 +9,7 @@ const Net = (() => {
     const r = await Ext.runtime.sendMessage({ type: 'ghafel:net', url, opts: { accept: opts.accept, referer: opts.referer, timeout: opts.timeout, method: opts.method, body: opts.body, headers: opts.headers, anonymous: opts.anonymous } });
     if (!r) throw new Error('پاسخی از background دریافت نشد (افزونه را بازخوانی/ری‌استارت کنید)');
     const u = new URL(url);
-    if (r.error) { Log.warn('net', `${r.status || 'ERR'} ${u.hostname}${u.pathname} (${Date.now() - t0}ms) ${r.error}`); const e = new Error(r.error); e.status = r.status; if (r.retryAfterMs) e.retryAfterMs = r.retryAfterMs; throw e; }
+    if (r.error) { Log.warn('net', `${r.status || 'ERR'} ${u.hostname}${u.pathname} (${Date.now() - t0}ms) ${r.error}`); const e = new Error(r.error); e.status = r.status; e.torobCooldown = !!r.cooldown; if (r.retryAfterMs) e.retryAfterMs = r.retryAfterMs; throw e; }
     Log.info('net', `${r.status} ${u.hostname}${u.pathname} (${Date.now() - t0}ms)`);
     return r.text || '';
   }

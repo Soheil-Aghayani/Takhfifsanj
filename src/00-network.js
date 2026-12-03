@@ -4,3 +4,5 @@ const NETWORK_ALLOWED_HOSTS = Object.freeze([
   'emalls.ir', 'services.basalam.com', 'basalam.com', 'apix.snappshop.ir',
   'qcommercegw.tapsi.shop'
 ]);
+const TOROB_REQUEST_MIN_GAP_MS = 1000;
+const TOROB_HTTP_490_COOLDOWN_MS = 30 * 60 * 1000;

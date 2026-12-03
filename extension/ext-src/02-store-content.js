@@ -2,6 +2,7 @@
 const Store = (() => {
   const KEY = 'ghafel:db';
   const HISTORY_COOLDOWN_KEY = 'ghafel:history-cooldown';
+  const TOROB_COOLDOWN_KEY = 'ghafel:torob-cooldown';
   const DEFAULT = () => ({ v: 2, settings: { theme: 'dark', productPageOnly: true, sources: { torob: true, emalls: true, basalam: true, snappshop: true, digikala_shop: true, tapsi_shop: true }, alerts: { enabled: true, intervalMin: 60 }, snappCity: 'tehran', pos: null, open: false, tab: 'compare', table: false, wide: false, size: null, snap: true }, products: {}, collections: {}, matchFeedback: [] });
   function merge(base, src) { for (const k of Object.keys(src || {})) { if (src[k] && typeof src[k] === 'object' && !Array.isArray(src[k]) && base[k] && typeof base[k] === 'object' && !Array.isArray(base[k])) merge(base[k], src[k]); else base[k] = src[k]; } return base; }
   let db = DEFAULT();
@@ -10,6 +11,8 @@ const Store = (() => {
   function save() { Ext.storage.set({ [KEY]: db }).catch(e => Log.error('store', 'save failed: ' + e.message)); }
   async function getHistoryCooldown() { try { const r = await Ext.storage.get(HISTORY_COOLDOWN_KEY); const until = Number(r?.[HISTORY_COOLDOWN_KEY]); return Number.isFinite(until) ? until : 0; } catch { return 0; } }
   function setHistoryCooldown(until) { return Ext.storage.set({ [HISTORY_COOLDOWN_KEY]: Math.max(0, Number(until) || 0) }).catch(e => Log.warn('store', 'history cooldown save failed: ' + e.message)); }
+  async function getTorobCooldown() { try { const r = await Ext.storage.get(TOROB_COOLDOWN_KEY); const until = Number(r?.[TOROB_COOLDOWN_KEY]); return Number.isFinite(until) ? until : 0; } catch { return 0; } }
+  function setTorobCooldown(until) { return Ext.storage.set({ [TOROB_COOLDOWN_KEY]: Math.max(0, Number(until) || 0) }).catch(e => Log.warn('store', 'Torob cooldown save failed: ' + e.message)); }
   function touchProduct(key, init) { const p = db.products[key] ||= { key, host: '', pid: '', title: '', url: '', variantTitle: '', local: [], watch: false, target: null, collectionId: '', lastPrice: null, lastTs: 0, notifiedAt: 0, lastSource: '' }; if (init) Object.assign(p, init); return p; }
   const MAX_LOCAL = 1500, MIN_GAP = 6 * 3600e3;
   function recordLocal(p, price, source, ts = Date.now(), variantId = '') {
@@ -33,5 +36,5 @@ const Store = (() => {
   }
   function clearMatchFeedback() { db.matchFeedback = []; save(); }
   function reset() { db = DEFAULT(); save(); }
-  return { ready, load: () => db, get, save, touchProduct, recordLocal, matchFeedbackFor, setMatchFeedback, clearMatchFeedback, getHistoryCooldown, setHistoryCooldown, reset, DEFAULT, KEY };
+  return { ready, load: () => db, get, save, touchProduct, recordLocal, matchFeedbackFor, setMatchFeedback, clearMatchFeedback, getHistoryCooldown, setHistoryCooldown, getTorobCooldown, setTorobCooldown, reset, DEFAULT, KEY };
 })();

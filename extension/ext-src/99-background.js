@@ -53,7 +53,7 @@ Ext.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg.type === 'ghafel:list-open-products') { listOpenProducts().then(sendResponse).catch(error => sendResponse({ error: error.message })); return true; }
   if (msg.type === 'ghafel:read-product-link') { readLinkedProduct(msg.url).then(sendResponse).catch(error => sendResponse({ error: error.message })); return true; }
   if (msg.type === 'ghafel:net') {
-    Net.request(msg.url, msg.opts || {}).then(text => sendResponse({ text, status: 200 })).catch(e => sendResponse({ error: e.message, status: e.status, retryAfterMs: e.retryAfterMs }));
+    Net.request(msg.url, msg.opts || {}).then(text => sendResponse({ text, status: 200 })).catch(e => sendResponse({ error: e.message, status: e.status, retryAfterMs: e.retryAfterMs, cooldown: !!e.torobCooldown }));
     return true; // keep the message channel open for the async response (Chrome requirement)
   }
   if (msg.type === 'ghafel:check-now') { AlertsBG.checkAll(!!msg.force).then(sendResponse); return true; }

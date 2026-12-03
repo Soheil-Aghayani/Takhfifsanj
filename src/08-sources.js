@@ -1,6 +1,8 @@
 /* ===== Sources: independent modules. A failing source never disables the others. ===== */
 const Sources = (() => {
   const TOROB_REF = 'https://torob.com/';
+  const getTorobCooldown = () => typeof Store !== 'undefined' && Store.getTorobCooldown ? Store.getTorobCooldown() : Promise.resolve(0);
+  const saveTorobCooldown = until => typeof Store !== 'undefined' && Store.setTorobCooldown ? Store.setTorobCooldown(until) : Promise.resolve();
   const DK_REF = 'https://www.digikala.com/';
   const SEARCH_QUERY_NOISE = new Set(['مخصوص', 'مدل', 'قیمت', 'خرید', 'ارزان', 'ارزانترین', 'اورجینال', 'اصل', 'مناسب', 'و', 'با', 'از', 'برای', 'در', 'به']);
   const TOROB_FREE_SEARCH_PRODUCT_LIMIT = 10;
@@ -210,17 +212,39 @@ const Sources = (() => {
     async fetch(prod, { query, pickKey, freeSearch = false } = {}) {
       const tried = [], nearMiss = new Map(), rejected = new Set(), byKey = new Map();
       const qs = torob.queries(prod, query);
-      const responses = await Promise.all(qs.map(async (q, index) => {
-        try { return { q, index, res: await torob.search(q) }; }
-        catch (error) { return { q, index, error }; }
-      }));
+      const cooldownUntil = await getTorobCooldown();
+      if (cooldownUntil > Date.now()) {
+        const minutes = Math.ceil((cooldownUntil - Date.now()) / 60000);
+        const error = new Error(`ترب موقتاً درخواست‌ها را محدود کرده؛ جست‌وجو تا ${U.toFa(minutes)} دقیقهٔ دیگر متوقف است.`);
+        error.torobCooldown = true;
+        throw error;
+      }
+      const responses = [];
+      for (let index = 0; index < qs.length; index++) {
+        const q = qs[index];
+        try { responses.push({ q, index, res: await torob.search(q) }); }
+        catch (error) {
+          responses.push({ q, index, error });
+          if (error.status === 490 || error.torobCooldown) {
+            const until = Math.max(Date.now() + TOROB_HTTP_490_COOLDOWN_MS, Date.now() + Number(error.retryAfterMs || 0));
+            await saveTorobCooldown(until);
+            Log.warn('torob', 'ادامهٔ جست‌وجو برای ۳۰ دقیقه متوقف شد تا محدودیت موقت ترب تشدید نشود');
+            break;
+          }
+        }
+      }
       const rank = { high: 0, medium: 1, low: 2 };
       const variantRank = candidate => candidate.ev.flags.includes('variant-unverified') ? 1 : 0;
       const compareCandidates = (a, b) => variantRank(a) - variantRank(b) || rank[a.ev.level] - rank[b.ev.level] || b.ev.score - a.ev.score || a.queryIndex - b.queryIndex || Number(a.r.price) - Number(b.r.price);
       let firstError = null, successfulSearches = 0;
       for (const item of responses) {
         tried.push(item.q);
-        if (item.error) { firstError ||= item.error; Log.warn('torob', 'جست‌وجوی مرحلهٔ ' + (item.index + 1) + ' ناموفق: ' + item.error.message); continue; }
+        if (item.error) {
+          if (item.error.status === 490 || item.error.torobCooldown) firstError = item.error;
+          else firstError ||= item.error;
+          Log.warn('torob', 'جست‌وجوی مرحلهٔ ' + (item.index + 1) + ' ناموفق: ' + item.error.message);
+          continue;
+        }
         successfulSearches++;
         const res = item.res;
         Log.info('torob', `«${item.q}» → ${res.results.length} نتیجه`);
