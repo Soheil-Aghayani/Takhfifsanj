@@ -359,6 +359,20 @@ const Sources = (() => {
     const price = Number(U.digits(String(value ?? '')).replace(/\D/g, ''));
     return Number.isFinite(price) && price > 0 ? price : 0;
   };
+  function marketAvailabilityStatus(row) {
+    const status = [row?.status?.title, row?.status, row?.availability, row?.availability_status, row?.stock_status]
+      .filter(value => typeof value === 'string').join(' ').trim();
+    const signals = [row?.isSaleable, row?.IsSaleable, row?.canAddToCart, row?.isAvailable, row?.IsAvailable,
+      row?.availability, row?.in_stock, row?.inStock, row?.available];
+    const inventory = [row?.inventory, row?.inventoryCount, row?.stock_count]
+      .map(value => value == null || value === '' ? null : Number(value)).find(Number.isFinite);
+    const unavailableText = /ناموجود|اتمام موجودی|out[\s_-]*of[\s_-]*stock|sold[\s_-]*out|unavailable|not\s+available|not\s+in\s+stock/i;
+    if (signals.some(value => value === false || value === 0 || /^(?:false|no|0)$/i.test(String(value ?? '').trim())) ||
+        (inventory !== undefined && inventory <= 0) || unavailableText.test(status)) return 'unavailable';
+    if (signals.some(value => value === true || value === 1 || /^(?:true|yes|1)$/i.test(String(value ?? '').trim())) ||
+        /موجود|در\s*دسترس|in[\s_-]*stock|available/i.test(status)) return 'available';
+    return 'unknown';
+  }
   const parseKnownToman = value => {
     if (typeof value === 'number') return Number.isFinite(value) && value >= 0 ? Math.round(value) : null;
     if (typeof value !== 'string' || !/^[\d۰-۹٠-٩][\d۰-۹٠-٩٬,،. ]*$/.test(value.trim())) return null;
@@ -377,6 +391,7 @@ const Sources = (() => {
       shippingInfo: detailStrings(row?.shipping_info, row?.delivery_info, shipping.description, shipping.method, row?.delivery?.description, ...(overrides.shippingInfo || []), ...(freeShipping ? ['ارسال رایگان'] : [])),
       warrantyInfo: detailStrings(row?.warranty_info, row?.warranty_title, warranty.title, warranty.title_fa, warranty.description, ...(overrides.warrantyInfo || [])),
       stockInfo: detailStrings(...(row?.availability === true || row?.is_available === true || row?.in_stock === true ? ['موجود'] : []), ...(overrides.stockInfo || [])),
+      availabilityStatus: overrides.availabilityStatus || marketAvailabilityStatus(row),
       cityInfo: detailStrings(row?.city_name, row?.cityName, row?.city?.name, row?.city?.label, ...(overrides.cityInfo || []))
     };
   }
@@ -434,6 +449,7 @@ const Sources = (() => {
   function mapMarketOffer(prod, row, { sourceId, title, price, seller, sellerUrl, allowedHosts, priceFactor = 1, dataSource, exclude, freeSearch = false, query = '', dedupeSellerKey = '', detailRow = row, offerDetails = {} } = {}) {
     const name = String(title || '').trim(), url = safeMarketplaceUrl(sellerUrl, allowedHosts);
     if (!name || !url || (exclude && exclude(row, url))) return null;
+    if (marketAvailabilityStatus(detailRow) === 'unavailable' || offerDetails.availabilityStatus === 'unavailable') return null;
     const amount = parsePrice(price) * priceFactor;
     const ev = freeSearch ? freeSearchMatch(query, name) : strictMatch(prod, name);
     if (!(amount > 0) || !ev.ok || (!freeSearch && ev.score < 0.65)) return null;
@@ -511,13 +527,12 @@ const Sources = (() => {
       .map(item => [item?.title, item?.value, item?.unit].filter(Boolean).join(' '));
     for (const item of Array.isArray(product.attributes) ? product.attributes : [])
       attributes.push([item?.key, item?.value].filter(Boolean).join(' '));
-    const status = String(product.status?.title || '').trim();
-    const saleable = product.isSaleable === false || product.isAvailable === false || product.canAddToCart === false || status === 'ناموجود' ? false
-      : product.isSaleable === true || product.isAvailable === true || product.canAddToCart === true || status === 'در دسترس' ? true : null;
+    const availabilityStatus = marketAvailabilityStatus(product);
+    const saleable = availabilityStatus === 'available' ? true : availabilityStatus === 'unavailable' ? false : null;
     return {
       id: String(product.id), title: String(product.title || ''), description: String(product.description || ''),
       detailText: [product.title, product.description, product.summary, ...attributes].filter(Boolean).join(' '),
-      saleable, hasVariants: product.hasSelectableVariation === true || (Array.isArray(product.variants) && product.variants.length > 1)
+      saleable, availabilityStatus, hasVariants: product.hasSelectableVariation === true || (Array.isArray(product.variants) && product.variants.length > 1)
     };
   }
   function basalamDescriptionModelConflict(product, description) {
@@ -600,15 +615,14 @@ const Sources = (() => {
         for (const row of rows) {
           const slug = String(row?.vendor?.identifier || '').trim(), id = String(row?.id || '').trim();
           const url = slug && id ? `https://basalam.com/${encodeURIComponent(slug)}/product/${encodeURIComponent(id)}` : '';
+          const availabilityStatus = marketAvailabilityStatus(row);
+          if (availabilityStatus === 'unavailable') { rejectCandidate(row?.name, 'محصول در باسلام ناموجود است'); continue; }
           const offer = mapMarketOffer(prod, row, { sourceId: 'basalam', title: row?.name, price: row?.price, priceFactor: 0.1,
             seller: row?.vendor?.name, sellerUrl: url, allowedHosts: ['basalam.com'], dataSource: 'basalam:guest-product-search', exclude: excludedBasalamProduct, freeSearch, query,
-            offerDetails: { stockInfo: row?.IsSaleable === true || row?.IsAvailable === true || row?.canAddToCart === true ? ['موجود'] : [] } });
+            offerDetails: { availabilityStatus, stockInfo: availabilityStatus === 'available' ? ['موجود'] : [] } });
           if (!offer) { rejectCandidate(row?.name, marketMatchReason(prod, row?.name || '')); continue; }
-          if (row?.IsSaleable === false || row?.IsAvailable === false || row?.canAddToCart === false || row?.status?.title === 'ناموجود') {
-            rejectCandidate(row?.name, 'محصول در باسلام ناموجود است'); continue;
-          }
           const sourceSpecs = Match.specs(prod.title || ''), titleSpecs = Match.specs(row?.name || '');
-          const needsDetails = Object.keys(sourceSpecs).some(unit => !titleSpecs[unit]);
+          const needsDetails = availabilityStatus !== 'available' || Object.keys(sourceSpecs).some(unit => !titleSpecs[unit]);
           if (!freeSearch && needsDetails) {
             const key = id || url || String(row?.name || '');
             if (!queuedIds.has(key)) { queuedIds.add(key); detailQueue.push({ row, offer }); }
@@ -633,7 +647,7 @@ const Sources = (() => {
         if (specCheck.missing.length) return { candidate, reason: 'مشخصهٔ صریح محصول در جزئیات باسلام پیدا نشد' };
         if (!specCheck.ok) return { candidate, reason: 'مشخصهٔ محصول در جزئیات باسلام متفاوت است' };
         return { candidate, offer: Model.offer({ ...candidate.offer, matchConfidence: detailTitleMatch.score, matchLevel: detailTitleMatch.level,
-          flags: detailTitleMatch.flags, dataSource: 'basalam:guest-product-search+product-page' }) };
+          flags: detailTitleMatch.flags, dataSource: 'basalam:guest-product-search+product-page', availabilityStatus: 'available', stockInfo: ['موجود'] }) };
       }));
       for (const result of verified) {
         if (result.offer) offers.push(result.offer);

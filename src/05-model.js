@@ -47,6 +47,7 @@ const Model = (() => {
       sellerUrl: safeHttpUrl(o.sellerUrl), // External seller links must be ordinary HTTP(S) URLs.
       price: o.price,                     // Seller price (toman)
       currency: 'IRT',
+      availabilityStatus: ['available', 'unavailable', 'unknown'].includes(o.availabilityStatus) ? o.availabilityStatus : 'unknown',
       shippingCost: typeof o.shippingCost === 'number' && Number.isFinite(o.shippingCost) && o.shippingCost >= 0 ? Math.round(o.shippingCost) : null, // null = unknown (never guessed)
       shippingInfo: infoList(o.shippingInfo),
       warrantyInfo: infoList(o.warrantyInfo),

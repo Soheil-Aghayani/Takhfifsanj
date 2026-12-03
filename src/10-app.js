@@ -224,6 +224,31 @@ const App = (() => {
       } catch (e) { state.sources[id] = { status: 'error', count: 0, error: e.message, ts: Date.now() }; Log.error(id, e.message); }
       emit();
     }));
+    const mirroredSource = { 'basalam.com': 'basalam', 'digikala.com': 'digikala_shop', 'snappshop.ir': 'snappshop', 'tapsi.shop': 'tapsi_shop' };
+    let removedDuplicates = 0, removedUnverified = 0;
+    state.offers = state.offers.filter(offer => {
+      if (offer.sourceId !== 'emalls') return true;
+      const sourceId = mirroredSource[offer.sellerKey], sourceState = sourceId && state.sources[sourceId];
+      if (!sourceState || !['ok', 'no-match'].includes(sourceState.status)) return true;
+      const verifiedDuplicate = sourceState.status === 'ok' && offer.availabilityStatus !== 'unavailable' &&
+        state.offers.some(native => native !== offer && native.sourceId === sourceId && native.availabilityStatus === 'available' &&
+          native.sellerKey === offer.sellerKey && Match.evaluate(offer.matchTitle, native.matchTitle, { strict: true }).ok);
+      if (verifiedDuplicate) { removedDuplicates++; return false; }
+      if (sourceState.status === 'no-match') { removedUnverified++; return false; }
+      return true;
+    });
+    if (removedDuplicates || removedUnverified) {
+      const emallsState = state.sources.emalls;
+      if (emallsState) {
+        emallsState.count = state.offers.filter(offer => offer.sourceId === 'emalls').length;
+        if (!emallsState.count) emallsState.status = 'no-match';
+        emallsState.note = [emallsState.note,
+          removedDuplicates ? `${U.toFa(removedDuplicates)} پیشنهاد تکراری ایمالز با منبع اصلی یکی بود و حذف شد` : '',
+          removedUnverified ? `${U.toFa(removedUnverified)} پیشنهاد ایمالز در فروشگاه اصلی تأیید نشد و کنار گذاشته شد` : ''].filter(Boolean).join('؛ ');
+      }
+      if (removedDuplicates) Log.info('emalls', `${U.toFa(removedDuplicates)} پیشنهاد تکراری با منبع اصلی ادغام شد`);
+      if (removedUnverified) Log.warn('emalls', `${U.toFa(removedUnverified)} پیشنهاد فروش ایمالز در منبع مستقیم تأیید نشد و نمایش داده نشد`);
+    }
     state.running = false; emit();
   }
   function runRelatedSearch() {
@@ -309,7 +334,8 @@ const App = (() => {
   function advice() {
     const p = state.product || {}; const pts = combinedHistoryPoints();
     const hostKey = Extract.matchKnownSite(p.host || '') || '';
-    return Analysis.advise({ current: p.price, offers: partitionMatchFeedback(state.offers).visible, hostKey, st: Analysis.stats(pts), insp: pts.length ? inspector() : null });
+    const purchasableOffers = partitionMatchFeedback(state.offers).visible.filter(offer => offer.availabilityStatus === 'available');
+    return Analysis.advise({ current: p.price, offers: purchasableOffers, hostKey, st: Analysis.stats(pts), insp: pts.length ? inspector() : null });
   }
   return { state, on, emit, pickCandidate, settings, refreshProduct, loadHistory, runCompare, runRelatedSearch, loadOpenProductTabs, addProductLink, setPageComparisonSelection, clearPageComparison, setManualPrice, matchFeedback, setMatchFeedback, partitionMatchFeedback, selectedVariant, historyPoints, localHistoryPoints, combinedHistoryPoints, inspector, advice };
 })();
