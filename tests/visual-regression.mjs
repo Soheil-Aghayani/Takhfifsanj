@@ -11,7 +11,7 @@ const currentDir = path.join(visualDir, 'current');
 const update = process.argv.includes('--update');
 const FIXED_NOW = Date.UTC(2026, 10, 25, 12, 0, 0);
 const DAY = 24 * 60 * 60 * 1000;
-const tabs = ['compare', 'history', 'inspect', 'watch', 'settings'];
+const tabs = ['compare', 'compare-offers', 'history', 'inspect', 'watch', 'settings'];
 const sizes = [
   { id: 'compact', width: 460, height: 760, wide: false },
   { id: 'wide', width: 600, height: 850, wide: true }
@@ -29,6 +29,8 @@ fs.mkdirSync(currentDir, { recursive: true });
 fs.mkdirSync(baselineDir, { recursive: true });
 
 function renderFixture(tab, size) {
+  const activeTab = tab === 'compare-offers' ? 'compare' : tab;
+  const offerScroll = tab === 'compare-offers' ? 540 : 0;
   const { w, api } = makeEnv();
   const NativeDate = w.Date;
   w.Date = class FixedDate extends NativeDate {
@@ -37,7 +39,7 @@ function renderFixture(tab, size) {
   };
   const db = api.Store.load();
   Object.assign(db.settings, {
-    theme: 'dark', open: false, tab, wide: size.wide, pos: { left: 6, top: 6 },
+    theme: 'dark', open: false, tab: activeTab, wide: size.wide, pos: { left: 6, top: 6 },
     sources: { torob: true, emalls: true, basalam: true, snappshop: true, digikala_shop: true, tapsi_shop: true }
   });
   api.Store.save();
@@ -120,7 +122,7 @@ function renderFixture(tab, size) {
   }
   const markup = shadow.innerHTML.replace('</style>', '</style><style>*{animation:none!important;transition:none!important;scroll-behavior:auto!important}</style>');
   const encoded = Buffer.from(markup, 'utf8').toString('base64');
-  const html = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#e8eaf0}#ghafel-pro-host{position:fixed;left:6px;top:6px;z-index:2147483646}</style><div id="ghafel-pro-host"></div><script>const raw=atob('${encoded}');const bytes=Uint8Array.from(raw,c=>c.charCodeAt(0));const shadow=document.getElementById('ghafel-pro-host').attachShadow({mode:'open'});shadow.innerHTML=new TextDecoder().decode(bytes);function placeIndicator(){const nav=shadow.getElementById('tabs'),indicator=nav?.querySelector('.tab-indicator'),active=nav?.querySelector('.tab.on');if(!nav||!indicator||!active)return;const navRect=nav.getBoundingClientRect(),activeRect=active.getBoundingClientRect(),labelWidth=active.querySelector('.tab-label')?.scrollWidth||0,width=Math.min(activeRect.width,Math.max(48,Math.ceil(labelWidth+12)));indicator.style.left=(activeRect.left-navRect.left+(activeRect.width-width)/2)+'px';indicator.style.top=((navRect.height-40)/2)+'px';indicator.style.width=width+'px';indicator.style.height='40px';indicator.style.opacity='1'}requestAnimationFrame(()=>requestAnimationFrame(placeIndicator));</script>`;
+  const html = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#e8eaf0}#ghafel-pro-host{position:fixed;left:6px;top:6px;z-index:2147483646}</style><div id="ghafel-pro-host"></div><script>const raw=atob('${encoded}');const bytes=Uint8Array.from(raw,c=>c.charCodeAt(0));const shadow=document.getElementById('ghafel-pro-host').attachShadow({mode:'open'});shadow.innerHTML=new TextDecoder().decode(bytes);function placeIndicator(){const body=shadow.getElementById('body');if(${offerScroll})body.scrollTop=${offerScroll};const nav=shadow.getElementById('tabs'),indicator=nav?.querySelector('.tab-indicator'),active=nav?.querySelector('.tab.on');if(!nav||!indicator||!active)return;const navRect=nav.getBoundingClientRect(),activeRect=active.getBoundingClientRect(),labelWidth=active.querySelector('.tab-label')?.scrollWidth||0,width=Math.min(activeRect.width,Math.max(48,Math.ceil(labelWidth+12)));indicator.style.left=(activeRect.left-navRect.left+(activeRect.width-width)/2)+'px';indicator.style.top=((navRect.height-40)/2)+'px';indicator.style.width=width+'px';indicator.style.height='40px';indicator.style.opacity='1'}requestAnimationFrame(()=>requestAnimationFrame(placeIndicator));</script>`;
   w.close();
   return html;
 }

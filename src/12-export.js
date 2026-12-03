@@ -12,7 +12,7 @@ const Exporter = (() => {
     for (const x of (p?.local || [])) rows.push([key, p?.title || '', new Date(x.t).toISOString(), x.p, 'local', x.src || 'local']);
     return rows.map(r => r.map(q).join(',')).join('\n');
   }
-  const jsonAll = extra => JSON.stringify({ app: 'تخفیف‌سنج 15.2.64', exportedAt: new Date().toISOString(), db: Store.get(), ...extra }, null, 2);
+  const jsonAll = extra => JSON.stringify({ app: 'تخفیف‌سنج 15.2.65', exportedAt: new Date().toISOString(), db: Store.get(), ...extra }, null, 2);
   function matchFeedbackJson() {
     const seen = new Set(), samples = (Array.isArray(Store.get().matchFeedback) ? Store.get().matchFeedback : [])
       .filter(item => item && (item.verdict === 'correct' || item.verdict === 'wrong'))
@@ -20,6 +20,40 @@ const Exporter = (() => {
       .filter(item => item.sourceId && item.sourceTitle && item.candidateTitle)
       .filter(item => { const key = JSON.stringify(item); if (seen.has(key)) return false; seen.add(key); return true; });
     return JSON.stringify({ schemaVersion: 2, samples }, null, 2);
+  }
+  function financeOfferJson(product, offer) {
+    if (!offer) throw new Error('پیشنهاد انتخاب‌شده در دسترس نیست.');
+    const priceToman = Number(offer.price);
+    if (!Number.isSafeInteger(priceToman) || priceToman <= 0) throw new Error('قیمت معتبر برای کپی وجود ندارد.');
+    const trackingParams = new Set(['gclid', 'fbclid', 'yclid', 'torob_clid', 'clickid', 'referrer', 'session_id', 'device_id', 'search_id', 'suid', 'bvid', 'algorithm', 'nonce', 'sig', 'exid', 'sid', 'ts']);
+    const canonicalUrl = raw => {
+      try {
+        const url = new URL(String(raw || '').trim());
+        if (!['http:', 'https:'].includes(url.protocol)) return '';
+        const host = url.hostname.toLowerCase().replace(/^www\./, '');
+        const redirect = host === 'click.emalls.ir' && /^\/click\/?$/i.test(url.pathname)
+          || host === 'api.torob.com' && /\/redirect\/?$/i.test(url.pathname);
+        if (redirect) return '';
+        url.hash = '';
+        for (const key of [...url.searchParams.keys()]) if (/^utm_/i.test(key) || trackingParams.has(key.toLowerCase())) url.searchParams.delete(key);
+        return url.href;
+      } catch { return ''; }
+    };
+    const url = canonicalUrl(offer.sellerUrl) || canonicalUrl(product?.url);
+    if (!url) throw new Error('پیوند معتبری برای این پیشنهاد در دسترس نیست.');
+    const checkedAt = Number(offer.ts);
+    return JSON.stringify({
+      schema: 'ir.soheilaghayani.finance.offer/v1',
+      title: String(product?.title || offer.matchTitle || '').trim().slice(0, 300),
+      variant: String(product?.variantTitle || product?.color || '').trim().slice(0, 160),
+      seller: String(offer.seller || '').trim().slice(0, 120),
+      priceToman,
+      shippingToman: Number.isSafeInteger(offer.shippingCost) && offer.shippingCost >= 0 ? offer.shippingCost : null,
+      stockStatus: ['available', 'unavailable', 'unknown'].includes(offer.availabilityStatus) ? offer.availabilityStatus : 'unknown',
+      url,
+      source: 'Takhfifsanj',
+      checkedAt: new Date(Number.isFinite(checkedAt) && checkedAt > 0 ? checkedAt : Date.now()).toISOString()
+    });
   }
   function parseCsv(text) {
     const out = []; const lines = String(text || '').replace(/^\uFEFF/, '').split(/\r?\n/).filter(Boolean); if (!lines.length) return out;
@@ -42,5 +76,5 @@ const Exporter = (() => {
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\uFEFF' + text], { type: (mime || 'text/csv') + ';charset=utf-8' }));
     a.download = name; document.documentElement.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
   }
-  return { csvFor, jsonAll, matchFeedbackJson, parseCsv, importLocal, download };
+  return { csvFor, jsonAll, matchFeedbackJson, financeOfferJson, parseCsv, importLocal, download };
 })();

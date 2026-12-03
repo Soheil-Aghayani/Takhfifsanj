@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         تخفیف‌سنج
 // @namespace    ghafel-com-pro
-// @version      15.2.54
+// @version      15.2.66
 // @description  مقایسهٔ قیمت فروشندگان، تاریخچهٔ قیمت دیجی‌کالا، بازرس تخفیف، واچ‌لیست و هشدار قیمت
 // @author       GHAFEL_com (Original Creator)
 // @contributor  RealMahdi_a (Upgrade & Development)
@@ -24,7 +24,7 @@
 // @noframes
 // @run-at       document-idle
 // ==/UserScript==
-/* تخفیف‌سنج 15.2.54 — Original Creator: GHAFEL_com (https://t.me/GHAFEL_com) · Upgrade & Development: RealMahdi_a (https://t.me/RealMahdi_a) · Website: https://aqilistudio.ir/
+/* تخفیف‌سنج 15.2.66 — Original Creator: GHAFEL_com (https://t.me/GHAFEL_com) · Upgrade & Development: RealMahdi_a (https://t.me/RealMahdi_a) · Website: https://aqilistudio.ir/
    Built from readable modules in /src. The 8.7 engine logic is preserved in src/06-extract.js (extraction),
    src/07-match.js (baseline rule) and src/08-sources.js (Torob flow). */
 (function () {
@@ -2534,7 +2534,7 @@ const Exporter = (() => {
     for (const x of (p?.local || [])) rows.push([key, p?.title || '', new Date(x.t).toISOString(), x.p, 'local', x.src || 'local']);
     return rows.map(r => r.map(q).join(',')).join('\n');
   }
-  const jsonAll = extra => JSON.stringify({ app: 'تخفیف‌سنج 15.2.64', exportedAt: new Date().toISOString(), db: Store.get(), ...extra }, null, 2);
+  const jsonAll = extra => JSON.stringify({ app: 'تخفیف‌سنج 15.2.65', exportedAt: new Date().toISOString(), db: Store.get(), ...extra }, null, 2);
   function matchFeedbackJson() {
     const seen = new Set(), samples = (Array.isArray(Store.get().matchFeedback) ? Store.get().matchFeedback : [])
       .filter(item => item && (item.verdict === 'correct' || item.verdict === 'wrong'))
@@ -2542,6 +2542,40 @@ const Exporter = (() => {
       .filter(item => item.sourceId && item.sourceTitle && item.candidateTitle)
       .filter(item => { const key = JSON.stringify(item); if (seen.has(key)) return false; seen.add(key); return true; });
     return JSON.stringify({ schemaVersion: 2, samples }, null, 2);
+  }
+  function financeOfferJson(product, offer) {
+    if (!offer) throw new Error('پیشنهاد انتخاب‌شده در دسترس نیست.');
+    const priceToman = Number(offer.price);
+    if (!Number.isSafeInteger(priceToman) || priceToman <= 0) throw new Error('قیمت معتبر برای کپی وجود ندارد.');
+    const trackingParams = new Set(['gclid', 'fbclid', 'yclid', 'torob_clid', 'clickid', 'referrer', 'session_id', 'device_id', 'search_id', 'suid', 'bvid', 'algorithm', 'nonce', 'sig', 'exid', 'sid', 'ts']);
+    const canonicalUrl = raw => {
+      try {
+        const url = new URL(String(raw || '').trim());
+        if (!['http:', 'https:'].includes(url.protocol)) return '';
+        const host = url.hostname.toLowerCase().replace(/^www\./, '');
+        const redirect = host === 'click.emalls.ir' && /^\/click\/?$/i.test(url.pathname)
+          || host === 'api.torob.com' && /\/redirect\/?$/i.test(url.pathname);
+        if (redirect) return '';
+        url.hash = '';
+        for (const key of [...url.searchParams.keys()]) if (/^utm_/i.test(key) || trackingParams.has(key.toLowerCase())) url.searchParams.delete(key);
+        return url.href;
+      } catch { return ''; }
+    };
+    const url = canonicalUrl(offer.sellerUrl) || canonicalUrl(product?.url);
+    if (!url) throw new Error('پیوند معتبری برای این پیشنهاد در دسترس نیست.');
+    const checkedAt = Number(offer.ts);
+    return JSON.stringify({
+      schema: 'ir.soheilaghayani.finance.offer/v1',
+      title: String(product?.title || offer.matchTitle || '').trim().slice(0, 300),
+      variant: String(product?.variantTitle || product?.color || '').trim().slice(0, 160),
+      seller: String(offer.seller || '').trim().slice(0, 120),
+      priceToman,
+      shippingToman: Number.isSafeInteger(offer.shippingCost) && offer.shippingCost >= 0 ? offer.shippingCost : null,
+      stockStatus: ['available', 'unavailable', 'unknown'].includes(offer.availabilityStatus) ? offer.availabilityStatus : 'unknown',
+      url,
+      source: 'Takhfifsanj',
+      checkedAt: new Date(Number.isFinite(checkedAt) && checkedAt > 0 ? checkedAt : Date.now()).toISOString()
+    });
   }
   function parseCsv(text) {
     const out = []; const lines = String(text || '').replace(/^\uFEFF/, '').split(/\r?\n/).filter(Boolean); if (!lines.length) return out;
@@ -2564,7 +2598,7 @@ const Exporter = (() => {
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\uFEFF' + text], { type: (mime || 'text/csv') + ';charset=utf-8' }));
     a.download = name; document.documentElement.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
   }
-  return { csvFor, jsonAll, matchFeedbackJson, parseCsv, importLocal, download };
+  return { csvFor, jsonAll, matchFeedbackJson, financeOfferJson, parseCsv, importLocal, download };
 })();
 
 
@@ -2608,15 +2642,15 @@ const SolarIcons = {
   cart: "<g fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-width=\"1.5\"><path d=\"M9.6851 21H14.3158C16.5656 21 17.6906 21 18.5044 20.3646C19.3181 19.7292 19.591 18.6379 20.1366 16.4552C20.9946 13.0234 21.4236 11.3075 20.5227 10.1538C19.6219 9 17.8532 9 14.3158 9H9.6851C6.14769 9 4.37899 9 3.47816 10.1538C2.57733 11.3075 3.0063 13.0234 3.86425 16.4552C4.40992 18.6379 4.68275 19.7292 5.49654 20.3646C6.31032 21 7.43525 21 9.6851 21Z\"/><path d=\"M10 5H14C14.5523 5 15 4.55228 15 4C15 3.44772 14.5523 3 14 3H10C9.44772 3 9 3.44772 9 4C9 4.55228 9.44772 5 10 5Z\"/><path stroke-linejoin=\"round\" d=\"M4.5 18L7.5 14.4L12 9M7.5 14.4L4.5 10M7.5 14.4L12 21L16.516 14.3766L19.5 18M16.516 14.3766L12.5 9.5M16.516 14.3766L19.5 10\"/><path d=\"M19.4601 9.39865L18.7892 6.89465C18.5152 5.89005 18.3783 5.38775 18.0974 5.00946C17.8176 4.63273 17.4374 4.34234 17.0003 4.17152C16.5615 4 16.0408 4 14.9996 4M4.53897 9.39861L5.20996 6.89465C5.48389 5.89005 5.62085 5.38775 5.90178 5.00946C6.18156 4.63273 6.56172 4.34234 6.99879 4.17152C7.43765 4 7.95829 4 8.99957 4\"/></g>",
 };
 
-// Marketplace marks cached locally; Emalls SVG is from https://emalls.ir/src/icon.svg.
+// Marketplace marks are cached as transparent SVGs. Torob uses the supplied Torob SVG; Emalls uses https://emalls.ir/src/icon.svg; Basalam, Digikala, Snap, and Tapsi marks use Farsify brand SVGs (website-basalam, website-digikala, website-snap, website-tapsi). Brand marks remain owned by their respective brands; Farsify terms: https://farsifyui.ir/terms.
 const ProviderLogoData = Object.freeze({
-  torob: "data:image/png;base64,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",
+  torob: "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZlcnNpb249IjEuMSIgdmlld0JveD0iMC4wMCAwLjAwIDEzMC4wMCAxMzAuMDAiPgo8ZyBzdHJva2Utd2lkdGg9IjIuMDAiIGZpbGw9Im5vbmUiIHN0cm9rZS1saW5lY2FwPSJidXR0Ij4KPHBhdGggc3Ryb2tlPSIjODdhNzM5IiB2ZWN0b3ItZWZmZWN0PSJub24tc2NhbGluZy1zdHJva2UiIGQ9IgogIE0gMTAxLjk4IDE0LjkzCiAgUSA4OS42OSAxNy4wNiA4Ny4zNiAyOS44NyIKLz4KPHBhdGggc3Ryb2tlPSIjYzQxZjJhIiB2ZWN0b3ItZWZmZWN0PSJub24tc2NhbGluZy1zdHJva2UiIGQ9IgogIE0gNzguNzggMjQuMTkKICBRIDU5Ljk5IDExLjg2IDM3Ljk5IDE3LjM5CiAgUSAyNi43NCAyMC4yMyAxNi41NiAyNi45MSIKLz4KPHBhdGggc3Ryb2tlPSIjYzQxZjJhIiB2ZWN0b3ItZWZmZWN0PSJub24tc2NhbGluZy1zdHJva2UiIGQ9IgogIE0gMzIuNTggMTE1LjA2CiAgTCAzMC40MiAxMTguMzIiCi8+CjwvZz4KPHBhdGggZmlsbD0iIzZlODEzNyIgZD0iCiAgTSAxMDEuOTggMTQuOTMKICBRIDg5LjY5IDE3LjA2IDg3LjM2IDI5Ljg3CiAgUSA4Mi40OSAyNC4xNCA4Mi45MSAxOC4yNQogIEMgODMuNjAgOC4zNCA5MC4wMSAyLjg4IDk5LjI0IDAuOTMKICBBIDEuMDggMS4wNyAtMjQuNCAwIDEgMTAwLjMyIDEuMzMKICBRIDEwMS44OCAzLjM2IDEwMi4xNCA0Ljk5CiAgUSAxMDIuNzggOC45NiAxMDEuOTggMTQuOTMKICBaIgovPgo8cGF0aCBmaWxsPSIjZGExZjJjIiBkPSIKICBNIDc4Ljc4IDI0LjE5CiAgUSA1OS45OSAxMS44NiAzNy45OSAxNy4zOQogIFEgMjYuNzQgMjAuMjMgMTYuNTYgMjYuOTEKICBRIDIyLjM2IDE5LjUyIDI5LjU0IDE0LjgwCiAgUSA1NC41NyAtMS42MyA4My41MSA2Ljg4CiAgUSA4My44OSA2Ljk5IDgzLjY4IDcuMzIKICBRIDc4LjUwIDE1LjU4IDgxLjU2IDI0LjUwCiAgUSA4Mi4xMyAyNi4xNiA4MC42MyAyNS4yNwogIEwgNzguNzggMjQuMTkKICBaIgovPgo8cGF0aCBmaWxsPSIjOWZjYzNhIiBkPSIKICBNIDg3LjM2IDI5Ljg3CiAgUSA4OS42OSAxNy4wNiAxMDEuOTggMTQuOTMKICBRIDEwNy4yOSAxNC4zMiAxMTIuNTEgMTQuNzQKICBRIDExNS4wOCAxNC45NCAxMTYuODAgMTYuODUKICBRIDExNy4xNCAxNy4yNCAxMTcuMTMgMTcuNzYKICBRIDExNi44MiAyOC4wOCAxMDguNzcgMzMuMTMKICBRIDEwMy45NyAzNi4xNCA5Ny44NiAzNS40MwogIFEgOTEuNjQgMzQuNzEgODcuMzYgMjkuODcKICBaIgovPgo8cGF0aCBmaWxsPSIjYWUxZjI3IiBkPSIKICBNIDc4Ljc4IDI0LjE5CiAgUSA2Ni4zOCAyMC41NiA1NS41MCAyMi45MQogIEMgNDAuMTQgMjYuMjMgMjcuNjYgMzcuMTkgMjIuNjYgNTIuMTYKICBDIDE3LjY1IDY3LjE0IDIwLjc3IDgyLjM1IDMwLjcyIDk0Ljk3CiAgUSAzMS44OSA5Ni40NiAzMi43MCA5OC4xOAogIFEgMzYuNDMgMTA2LjA0IDMyLjU4IDExNS4wNgogIEwgMzAuNDIgMTE4LjMyCiAgUSAxMC45MCAxMDUuMjcgNC43NCA4Mi4zMwogIFEgMy41MSA3Ny43OSAyLjUyIDcyLjA2CiAgUSAxLjU5IDY2Ljc3IDIuMjAgNjIuNzcKICBRIDIuOTEgNTguMDggNC4zMCA1Mi4wMQogIFEgNy42NiAzNy40MiAxNi41NiAyNi45MQogIFEgMjYuNzQgMjAuMjMgMzcuOTkgMTcuMzkKICBRIDU5Ljk5IDExLjg2IDc4Ljc4IDI0LjE5CiAgWiIKLz4KPHBhdGggZmlsbD0iI2RhMWYyYyIgZD0iCiAgTSAzMC40MiAxMTguMzIKICBMIDMyLjU4IDExNS4wNgogIFEgMzguNTEgMTA4LjUwIDQ2LjM5IDEwOC4yMwogIFEgNDkuNTAgMTA4LjEzIDU0LjAwIDEwOS4yNwogIEMgODIuOTcgMTE2LjY2IDExMS4wMyA5Mi44NSAxMDguNDAgNjIuNDQKICBRIDEwNy4yNCA0OS4wNiA5OC41MyAzOC4yMQogIEEgMC4zOSAwLjM4IC0xNi43IDAgMSA5OC44NyAzNy41OQogIFEgMTA4LjUyIDM4LjMyIDExNC44MCAzMC44NwogIFEgMTE1LjIyIDMwLjM3IDExNS41OSAzMC45MQogIEMgMTIyLjI3IDQwLjYyIDEyNS4xOCA1MS4xNCAxMjYuNzQgNjIuNzUKICBDIDEyNy41NiA2OC44MyAxMjYuMDIgNzQuODMgMTI0Ljc2IDgwLjY5CiAgQyAxMTkuNzIgMTA0LjA2IDEwMC43OSAxMjEuODkgNzcuNDcgMTI3LjA2CiAgUSA3Mi43MCAxMjguMTMgNjcuOTAgMTI4Ljc0CiAgUSA2My42NiAxMjkuMjkgNTkuNzcgMTI4LjU4CiAgUSA1NS42MSAxMjcuODIgNTAuNzkgMTI2Ljc5CiAgUSAzOS44OSAxMjQuNDYgMzAuNDIgMTE4LjMyCiAgWiIKLz4KPC9zdmc+",
   emalls: "data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMzAiIGhlaWdodD0iMzMiIHZpZXdCb3g9IjAgMCAzMCAzMyIgZmlsbD0ibm9uZSIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj4NCjxwYXRoIG9wYWNpdHk9IjAuOTg4IiBmaWxsLXJ1bGU9ImV2ZW5vZGQiIGNsaXAtcnVsZT0iZXZlbm9kZCIgZD0iTTguMjUwODkgMC4yNTU0OTNIMjYuMzAxNkMyNy44NTUzIDAuMjU1NDkzIDI5LjExMTkgMS41MTIxMSAyOS4xMTE5IDMuMDY1ODVWNS45MjU3NEMyOS4xMTE5IDcuNDc5NDggMjcuODU1MyA4LjczNjEgMjYuMzAxNiA4LjczNjFIMy4yMzY4MkMxLjc2MzU0IDguNzM2MSAwLjczNTk2NSA3LjI4MTQgMS4yMjQ5OSA1Ljg4ODZDMS44NzQ5NyA0LjAxOTE1IDMuMTI1MzkgMi41MDI1NCA0Ljk3MDA4IDEuMzM4NzhDNS45OTc2NSAwLjc0NDUyMSA3LjA4NzEzIDAuMzg1NDg4IDguMjUwODkgMC4yNTU0OTNaIiBmaWxsPSIjRkQ1NjRBIi8+DQo8cGF0aCBvcGFjaXR5PSIwLjk5NiIgZmlsbC1ydWxlPSJldmVub2RkIiBjbGlwLXJ1bGU9ImV2ZW5vZGQiIGQ9Ik0zLjU3MTM1IDExLjk1NUgxOC44MTE3QzIwLjM2NTQgMTEuOTU1IDIxLjYyMiAxMy4yMTE2IDIxLjYyMiAxNC43NjU0VjE3LjU2MzRDMjEuNjIyIDE5LjExNzEgMjAuMzY1NCAyMC4zNzM3IDE4LjgxMTcgMjAuMzczN0gzLjU3MTM1QzIuMDE3NiAyMC4zNzM3IDAuNzYwOTg2IDE5LjExNzEgMC43NjA5ODYgMTcuNTYzNFYxNC43NjU0QzAuNzYwOTg2IDEzLjIxMTYgMi4wMTc2IDExLjk1NSAzLjU3MTM1IDExLjk1NVoiIGZpbGw9IiNGRDU2NEEiLz4NCjxwYXRoIG9wYWNpdHk9IjAuOTg2IiBmaWxsLXJ1bGU9ImV2ZW5vZGQiIGNsaXAtcnVsZT0iZXZlbm9kZCIgZD0iTTYuMDIzIDIzLjU5MjZIMjYuMzAyMkMyNy44NTU5IDIzLjU5MjYgMjkuMTEyNSAyNC44NDkyIDI5LjExMjUgMjYuNDAyOVYyOS4yNjI4QzI5LjExMjUgMzAuODE2NSAyNy44NTU5IDMyLjA3MzIgMjYuMzAyMiAzMi4wNzMyQzIwLjc2MTkgMzIuMDc5MyAxNS4yMTU1IDMyLjA2NyA5LjY3NTIzIDMyLjAzNkM1LjYwMjA2IDMyLjA5MTcgMi43ODU1MSAzMC4yNDA5IDEuMjI1NTcgMjYuNDk1OEMxLjIxOTM4IDI2LjQ4OTYgMS4yMTkzOSAyNi40NzcyIDEuMjEzMiAyNi40NzFDMC42ODA4MzcgMjUuMDc4MiAxLjcyNjk4IDIzLjU4NjQgMy4yMTI2MyAyMy41ODY0SDYuMDIzVjIzLjU5MjZaIiBmaWxsPSIjRkQ1NjRBIi8+DQo8L3N2Zz4=",
-  basalam: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAADvElEQVR42sWXT2wbRRjFfzu768Q2jruOHXCLkAW0RCQFGhUXOBGLqBfEXympRDlUgBAS5MApRYQCPTQXKhSBKLRwQCBapVI4pEWVwBWIRgVUrEKqtolAQUDNXxmTNnHteJdDJk5MdtdrE+CdRjvfznvzzcw3bxQ8IpsywsDdQDewCUgAYdmdB6aBDHAcGIunc3kv4yoeiDcAO4E+wO9R7xxwEBiKp3OTDQnIpowAsBvoBzQawzwwDAzG07lZzwKyKWM9MAp0sDo4A9wfT+emagrIpowu4BgQZXXxG7A1ns59ufyjsJn5CnKlOYCi+7zRCIEIR+x6osAxybFSgFzz0b+Tq21XE3vva6JvnUS0RGryr3lmP22HJ/H39DmJGJVcKzKw227Nm7sfQLQYqGsTBO7Z4T75kEHznfeBEFzxyLNOYR2Sa0mAPGr9trs02FJpa9dtdD/TgSAoC9tKja1DhAyn0H7JWcnAgNNRm586XWmbM7mqPv36jVUCy79ewMz9AoBVKmIVLjkJ0GRtQcgKt80psjD+AcXMJ1iFWeaOvF35Hnr8BVpf/5jogRMogZBUaDKz7zmYLzH7/n6sUtEtYX3ZlBFWsinjIeAd99wqKHoTVrFQ+dT6Whp9wy0A/LHrYQqfHlkK1321yBexXcja7g7LqiIHKJ3PLC1F523V4d7IAbqFvFjqRmnis0rb17ml0eK0SchbrW4UzywJ0NbfjNLkb2SYhFh2pdaFcvY7zN9/WlhzTUdv72pkmLBoKHGqhhpby/z3U/94GTRpJiJefwg9totg71MgqrXrHQ0JyAvpZDwjcO+jK8gXBCRBqTuh00LaKM+4+O5LWMXLmBfzlC9MUzqf4fIXaYqff4hoMeoVkPFWiP49bBfAmPRwqwKxJkb0zXHaRs6i39BVyzeOCeleD60GuaL7CO/ch5ZoR0SuxN/T6xZ+MJ7O5Rd3zR5pIN2PTKKdpuRdtptNveoajKHDNG2Wld0sM/fRiJtZHVo8hsTTuclsyhgGnnb6Q7/xVlpfPgqqSvnHbymcOEo5O43iD+Lr3IIv2YOi6ZX4mTeep3T2lNNww4t2fbkHGAS2OjlhYcRAVRdmu+5agr1P2g9tmswceJFLI6+6OeRBW1csDeO4rSNWFIIPPkGwrx8RabPP6zcT/PnKAMWvxt2c8R3L7Xn9tlzT8d10O3r7ZtRoHMwy5Z9/oHTuFMWJk2BZddny//1hYls7ZWAS2OvldNR4mu0Fknbk9TxOB6RvrOdxegjY0/Dj9L96nv8FWAEu9vkyA6MAAAAASUVORK5CYII=",
-  snappshop: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAABe0lEQVR42mPcwrDuP8MAAiaGAQajDhh1AAtFrmdnYnB7683AzI0w5vG8hwyXks/RJwQErYVRLGdgYGB4vesl/aJA1E0Mhf//33+GN3tf088BIq6oDvh47gPD7ze/6OMANlE2Bj4DfhSxN7tf0S8XiLiIMTAyMaLFPz0dgBb8f778Yfhw7B2dHMDIwCCK5oB3B98w/Pv1jz4O4NHiZeCQ4UQNfjLin2wHoPue3ARItgPQ4//r7S8MX65/po8DmNiZGITtReD8X29/QYre/3SqCxiZGBlOehyDlHx//jN8vvSR4e+3v/SrjP5+/8vw/sjbgasNJYKkGJQr1BjYRNkZ3u59xXC9/CrD77e/6OMAUQ8xBqPVZvASkCtZgYFHk5fhmM0hstMASYlQLlURo/gVtBJm4NXlo0+LiJEVu3ImVib6OODp0kcYYp+vfGL4dOEjfRzwfOVThis5Fxl+PP7O8O/nP4ZXW18wnPY5zvD/L/l9G8bRntGoA0a8AwD4cHddERDDRQAAAABJRU5ErkJggg=="
+  basalam: "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0MCA0MCIgZmlsbD0ibm9uZSI+PHBhdGggZmlsbD0iI2ZmNWMzOSIgZD0iTTI3Ljg0NSAyMS4yMzdjLS4zNzgtLjY0OC0xLjM2OC0uNjg1LTEuODU0LjIxNi0uMjcuNTA0LS41NzYuNzkyLS44MjcuOTUzbC0uNDUtLjc1Ni44NDYtLjQ2OS0yLjc1My02LjY0MWMuMTQ0LS4xMjcuMjg4LS4yNTMuNDMyLS4zOTcuNjQ4LS43MDIgMS4zNS0xLjk4IDEuMDA4LTQuMDUtLjEyNi0uNjQ4LS4xOTgtMS4yMDYuMTI2LTEuNzEuNTQtLjg2NC4zMDYtMS40OTQtLjEwNy0xLjgtLjczNy0uNTU4LTEuNjAxLS4wNzItMi4wMzMuNDE1bC0uMjE2LTIuODI3Yy0uMDM3LS41NC0uMjM0LTEuMDA4LS41NTgtMS4yNzhhMS4xNCAxLjE0IDAgMCAwLS44NjQtLjI3IDEuMDcgMS4wNyAwIDAgMC0uNTkzLjIxNmwtLjAxOC0uMTgxYy0uMDM1LS41MjEtLjI1MS0xLjAwOC0uNTc2LTEuMjc4YTEuMiAxLjIgMCAwIDAtLjg0Ni0uMjdjLS42NDguMDU0LTEuMDk4LjcyLTEuMTg3IDEuMzg1YTEuMSAxLjEgMCAwIDAtLjYzLS4xMjZjLS44NjQuMDktMS4yNDIuOTM1LTEuMTg3IDEuNzI3bC4wOSAxLjM1YTEgMSAwIDAgMC0uNDY4LS4wNzJjLS43MDIuMDcyLTEuMTE1LjczOC0xLjA2MiAxLjY5M2wuMjg4IDQuMDY3di4wOWMuMTYyIDEuOTQ0Ljk3IDMuMDYgMS43MSAzLjY5LjA1NC41NzYuMDcyIDIuOTctMi42MSA0LjA2OGwtLjM0MS4xMjYtMi4zNC43Mi43MDMgMi4zNC42NjUtLjA5Yy0uMjE2LjQzMy0uMzk1IDEuMTUyLS4xMjYgMi4xMDcuMjM0LjgyOS45NzEuOTM2IDEuMzg2LjczOC41MzktLjI3LjgyNy0uODI5LjMyMy0xLjYyLS42MTEtLjk1NC0uMzIzLTEuMjk2LS4xNjItMS40MDVoLjA1NGwuMjE2LjY2Ni4yNTIuMDE3Yy4xOTguMDE4LjM3Ny4wMTguNTM5LjAxOCAzLjcwNiAwIDQuNjYtMi40MTIgNC42OTYtMi41MmEuMzYuMzYgMCAwIDAtLjIxNi0uNDY4LjM2LjM2IDAgMCAwLS40NjcuMjE2Yy0uMDM1LjA5LS44ODEgMi4xNi00LjI4MiAyLjA1MmwtLjcwMi0yLjIxNC4wMzYtLjAxN2MyLjUzNy0xLjA0NSAzLjAwNi0zLjEzMyAzLjA1OS00LjI0OS4zNDIuMTguNTc2LjI1My41OTMuMjUzaC4wNzJjLjE2MiAwIC4zMDYtLjEwOS4zNi0uMjg4YS4zNjYuMzY2IDAgMCAwLS4yNy0uNDMyYy0uMDE4IDAtMi4yNS0uNjMtMi40NjUtMy44N2wtLjI4OC00LjA4NWMwLS4wOS0uMDU0LS44NjQuNDE0LS45MThhLjI4LjI4IDAgMCAxIC4xOC4wNTRjLjE2MS4xMjcuMjg3LjQ2OS4zMDUuNzkybC4xOCAyLjQ2N2EuMzcuMzcgMCAwIDAgLjM3Ny4zNDIuMzc0LjM3NCAwIDAgMCAuMzQyLS4zNzhsLS4xNDQtMi4wMzQtLjIzMy0zLjI5NGMtLjAxOC0uMzYuMDktLjkxOC41MzktLjk3MmEuMzcuMzcgMCAwIDEgLjMwNS4wOWMuMTguMTQzLjI4OC40NDkuMzI0Ljc5MWwuMjcgMy44NTJhLjM3LjM3IDAgMCAwIC4zNi4zNDJoLjAxN2EuMzc0LjM3NCAwIDAgMCAuMzQzLS4zNzdsLS4zNi00Ljk4NmMtLjAzNS0uNDUuMjMzLS45MzYuNTM5LS45NzNhLjM3LjM3IDAgMCAxIC4zMDUuMDljLjE4LjE0NC4zMDYuNDUuMzI0Ljc5MmwuMzYgNC45ODVhLjM3LjM3IDAgMCAwIC4zNzcuMzQzLjM3NC4zNzQgMCAwIDAgLjM0Mi0uMzc4bC0uMjMzLTMuMzEydi0uMDE4Yy0uMDE4LS4zNi4wOS0uOTM2LjUzOS0uOTczLjE0NCAwIC4yNTEuMDE4LjM0Mi4xMS4xNjIuMTQzLjI4OC40MzEuMzA2Ljc3M2wuNDE0IDUuOTk0di4wNTRjMCAuMDE4LjAxOC4wMzcuMDE4LjA1NS4wMzUuMDkuMTA3LjE0NC4xOTguMThoLjAxOGMuMDE3IDAgLjAzNS4wMTguMDU0LjAxOGguMTQ0cS4wMTcgMCAuMDM1LS4wMTh0LjAzNS0uMDE3Yy4wMTggMCAuMDE4LS4wMTguMDM3LS4wMTguMDIgMCAuMDE4LS4wMTguMDM1LS4wMThsLjAxOC0uMDE3LjAxOC0uMDE4LjAxNy0uMDE3YzAtLjAxOC4wMTgtLjAxOC4wMTgtLjAzNyAwLS4wMi4wMTgtLjAxOC4wMTgtLjAzN3MuMDE3LS4wMTcuMDE3LS4wMzUgMC0uMDE4LjAxOC0uMDM3di0uMTA4YzAtLjE2Mi0uMDM1LS41MjItLjA1NC0uNzkybC4wOS0uMTgxYy0uMDU1LS43MDIuMDUzLTEuMjYuMzIyLTEuNjAzLjEyNy0uMTYxLjY4My0uNzIgMS4xMzQtLjM5Ni4xOTkuMTQ0LjE2Mi40NjgtLjA3Mi44NDYtLjQ4Ni43OTItLjMyMyAxLjY1NS0uMjE2IDIuMjMxLjI4OCAxLjc4Mi0uMjg3IDIuODQ0LS44MjcgMy40MzhhNSA1IDAgMCAxLS40ODYuNDMyYy0uMDM1LjAxNy0uMDcyLjAzNi0uMDkuMDcyLS41NTguMzc3LTEuMTUxLjUyMS0xLjU4My40ODYtLjE5OC0uMDE4LS4zNzguMTI2LS4zNzguMzI1LS4wMTcuMTk4LjEyNy4zNzcuMzI0LjM3N2guMTc5YTMuMyAzLjMgMCAwIDAgMS41NDctLjQxNGwxLjggNC4zMzhjLS4wNzMuMTQ0LS4yODkuNTIxLS45OS42NjZhLjM3LjM3IDAgMCAwLS4yODkuNDMxYy4wMzUuMTYyLjE4LjI4OC4zNi4yODhoLjA3MmMuNTU4LS4xMDguOTM2LS4zNiAxLjE3LS41OTNsLjMyMy43OTItLjI4OC4xNjEtMS41NjYuODgyLS4xNDQuMDktMy45MjMtNS4xODVjLS4xMjYtLjE2Mi0uMzQyLS4xOTgtLjUwNC0uMDcycy0uMTk4LjM0Mi0uMDcyLjUwNGwzLjgxNiA1LjA5NCAyLjAxNSAyLjcgMi4wNS0xLjEzMy0uMjg3LS40ODdjLjQ1LS4wNzIuOTktLjIzMyAxLjQ1Ny0uNTU4LjgxLS41NzYuODEtMS4yNzguNjEzLTEuNjJ6Ii8+PHBhdGggZmlsbD0iI2ZmNWMzOSIgZD0iTTE3LjczMiAxOS4yMDRhLjU0LjU0IDAgMCAxLS40MTQuNTQuMzUuMzUgMCAwIDAtLjI4OC40MTUuMzUuMzUgMCAwIDAgLjM2LjI4OGguMDcyYTEuMjQgMS4yNCAwIDAgMCAxLjAwNy0xLjI2LjM2LjM2IDAgMCAwLS4zNi0uMzZjLS4yMTYuMDE3LS4zNzcuMTgtLjM3Ny4zNzdtLjIzMy05LjkxOWMtLjIxNS4wNTQtLjM0Mi4zNi0uMjg4LjY4NHMuMjcuNTIyLjQ4Ny40N2MuMjE2LS4wNTUuMzQyLS4zNi4yODgtLjY4Ni0uMDcyLS4zMjQtLjI4OC0uNTQtLjQ4Ny0uNDY4bTIuODI1IDEuMTM0Yy4yMTYtLjA1NC4zNDMtLjM2LjI4OC0uNjg1LS4wNTQtLjMyNC0uMjctLjUyMS0uNDg2LS40NjgtLjIxNi4wNTQtLjM0Mi4zNi0uMjg4LjY4NHMuMjcuNTIyLjQ4Ni40NjlNMTguNTQxIDEyLjJjLjAxOC4xODIuMTguMzI2LjM2LjMyNmguMDM3bDEuMjk2LS4xMjctLjQ1LTIuMDE1YS4zNDQuMzQ0IDAgMCAwLS40MzItLjI3LjM0NS4zNDUgMCAwIDAtLjI3LjQzMWwuMjcgMS4yMjQtLjQ4Ni4wNTRjLS4xOTggMC0uMzQyLjE4MS0uMzIzLjM3OHptLS4yNjkgMS4zMTZhLjM1LjM1IDAgMCAwIC4xMjcuNDg2Yy4zMjMuMTk4LjcwMi4yODggMS4wNjIuMjg4LjcyIDAgMS40MDMtLjM2IDEuOC0xLjAyNWEuMzUuMzUgMCAwIDAtLjEyNy0uNDg3LjM1LjM1IDAgMCAwLS40ODYuMTI3IDEuMzc0IDEuMzc0IDAgMCAxLTEuODcyLjQ4NmMtLjE3OS0uMTA5LS4zOTUtLjAzNy0uNTA0LjEyNnptMTIuOTE5IDE4LjM0MnYyLjdhLjUzLjUzIDAgMCAxLS41MzkuNTQuNTMuNTMgMCAwIDEtLjU0LS41NHYtNS45NGgtMi4xNnY1Ljk0YzAgMS40OTQgMS4yMDYgMi43IDIuNjk5IDIuN2EyLjY5NiAyLjY5NiAwIDAgMCAyLjY5OC0yLjd2LTIuN2gtMi4xNnptLTYuMTE3IDIuN2EuNTMuNTMgMCAwIDEtLjUzOS41NC41My41MyAwIDAgMS0uNTQtLjU0di0yLjdoLTIuMTU5djIuN2EuNTMuNTMgMCAwIDEtLjUzOS41NC41My41MyAwIDAgMS0uNTM5LS41NHYtMi43aC0yLjE2djEuMzE0YTIuOCAyLjggMCAwIDAtLjM3Ny0uNzJsLTEuMTg3LTEuNjkzIDEuMDYyLTEuNTExLTEuNzYzLTEuMjQzLS42MS44NjQtMS4wNDQtMS40OTQtMS43NjMgMS4yNDIgMS40OTQgMi4xNDItMS4xODcgMS42OTNhMyAzIDAgMCAwLS40ODYgMS4xMzQgMi44OCAyLjg4IDAgMCAwLTIuNzctMi4wODggMi44OSAyLjg5IDAgMCAwLTIuODggMi44OGMwIC40MTQuMDkuODA5LjI1MSAxLjE3LS43OTEuNTIyLTEuMzMgMS40MjItMS4zMyAyLjQzdi43MmgyLjE1OXYtLjcyYzAtLjM5Ni4zMjMtLjcyLjcyLS43MmgxLjA4YTIuODkgMi44OSAwIDAgMCAyLjgwNy0yLjI1IDMuMDcgMy4wNyAwIDAgMCAyLjk1MSAyLjI1IDMuMDUgMy4wNSAwIDAgMCAyLjkzNC0yLjE3OCAyLjY5IDIuNjkgMCAwIDAgMi42NDYgMi4xNzhjLjYxIDAgMS4xNjktLjE5OCAxLjYxOS0uNTRhMi42NSAyLjY1IDAgMCAwIDEuNjE4LjU0IDIuNjk1IDIuNjk1IDAgMCAwIDIuNjk5LTIuN3YtMi43aC0yLjE2djIuN3ptLTE1LjExNS41NGEuNzIzLjcyMyAwIDAgMS0uNzItLjcyYzAtLjM5Ni4zMjQtLjcyLjcyLS43Mi4zOTcgMCAuNzIuMzI0LjcyLjcycy0uMzIzLjcyLS43Mi43Mm01Ljc1NyAwYS45MTQuOTE0IDAgMCAxLS44OTktLjkwMWMwLS4xOC4wNTUtLjM2LjE2Mi0uNTIybC43MzctMS4wNDQuNzM4IDEuMDQ0YS44Ni44NiAwIDAgMSAuMTYxLjUyMmMwIC41MDQtLjQxNC45LS44OTkuOW0xNC45MzYgMi44OTlhLjcyMy43MjMgMCAwIDAtLjcyLjcyYzAgLjM5NS4zMjUuNzIuNzIuNzJzLjcyLS4zMjUuNzItLjcyYS43MjMuNzIzIDAgMCAwLS43Mi0uNzIiLz48L3N2Zz4=",
+  snappshop: "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0MCA0MCIgZmlsbD0ibm9uZSI+PGcgZmlsbD0iIzAwZTI2MSIgY2xpcC1wYXRoPSJ1cmwoI2EpIj48cGF0aCBkPSJNNS43NjMgMTUuMzYxYTEuMjYgMS4yNiAwIDAgMS0xLjQ3Ny42MyAyLjEgMi4xIDAgMCAwLS42MDQtLjA5Yy0uNDE3IDAtLjk3NC4yNDQtLjk3NC43MyAwIC41MS42MTUuNzA3IDEuMDA5LjgzNWwuNTguMTc0YzEuMjE2LjM2IDIuMTU1Ljk3NCAyLjE1NSAyLjM4OCAwIC44NjktLjIwOCAxLjc2Mi0uOTA0IDIuMzUzLS42ODQuNTgtMS42LjgyMy0yLjQ4LjgyMy0xLjA5NyAwLTIuMTcxLS4zNjgtMy4wNjItLjk5YS4wMTUuMDE1IDAgMCAxLS4wMDQtLjAxOWwuOTY3LTEuODJjLjU2OC40OTkgMS4yNC45MDUgMi4wMTcuOTA1LjUzNCAwIDEuMTAxLS4yNjcgMS4xMDEtLjg4IDAtLjYzOS0uODkyLS44NTktMS4zNzktLjk5OC0xLjQyNi0uNDA2LTIuMzY1LS43NzctMi4zNjUtMi40N0MuMzQzIDE1LjE2IDEuNjA3IDE0IDMuMzU3IDE0Yy44NzYgMCAxLjk0OC4yNzUgMi43MjMuNzEycS4wMTEuMDA3LjAwNi4wMnptMy4yMiAyLjQyOXEuMDA4IDAgLjAxMy0uMDA2Yy40ODYtLjcxMyAxLjA3Ni0uOTU2IDEuODk2LS45NTYgMS42IDAgMi4yMzcgMS4wMDkgMi4yMzcgMi40N3YyLjQxOGMwIC42OTQtLjU2MiAxLjI1Ni0xLjI1NiAxLjI1NmgtLjgzOGEuMDE1LjAxNSAwIDAgMS0uMDE1LS4wMTV2LTIuODgzYzAtLjU2OC4wOTItMS41NjUtLjk1MS0xLjU2NS0uODU4IDAtMS4xMDEuNjM4LTEuMTAxIDEuMzh2MS44MjdjMCAuNjk0LS41NjIgMS4yNTYtMS4yNTYgMS4yNTZoLS44MzlhLjAxNS4wMTUgMCAwIDEtLjAxNS0uMDE1di01LjkxNnEuMDAyLS4wMTQuMDE1LS4wMTVoMi4wOHEuMDE0IDAgLjAxNS4wMTV2LjczNXEuMDAyLjAxNC4wMTUuMDE1bTEwLjIyMyA1LjE4MWgtLjgzOWEuMDE1LjAxNSAwIDAgMS0uMDE1LS4wMTV2LS42M2EuMDE1LjAxNSAwIDAgMC0uMDI4LS4wMDljLS4zNzIuNTg3LTEuMS44NTEtMS43OTIuODUxLTEuNzYyIDAtMy4wMDItMS40NzItMy4wMDItMy4xNzZzMS4yMTctMy4xNjUgMi45NzktMy4xNjVjLjY3IDAgMS4zNzQuMjQ2IDEuODE3Ljc0Ny4wMDkuMDEuMDI2LjAwNC4wMjYtLjAxdi0uNTI0cS4wMDItLjAxNC4wMTUtLjAxNWgyLjA4cS4wMTQgMCAuMDE1LjAxNXY0LjY3NmMwIC42OTMtLjU2MiAxLjI1NS0xLjI1NiAxLjI1NW0tMy40OTctMi45NjdjMCAuNzUzLjQ5OSAxLjMzMyAxLjM1NyAxLjMzMy44NTcgMCAxLjM1Ni0uNTggMS4zNTYtMS4zMzMgMC0uNzMtLjQ5OC0xLjM0NS0xLjM1Ny0xLjM0NS0uODU3IDAtMS4zNTYuNjE1LTEuMzU2IDEuMzQ1bTcuNTIzLTIuMzA3cS4wMDggMCAuMDEzLS4wMDdjLjM4My0uNTg2IDEuMDk5LS44NjMgMS43OTItLjg2MyAxLjc3NCAwIDMuMDAyIDEuNDg0IDMuMDAyIDMuMTg4IDAgMS43MTYtMS4yMTcgMy4xNTMtMi45NzkgMy4xNTMtLjY4MiAwLTEuMzg3LS4yNDItMS44NC0uNzZoLS4wMDN2MS44MTVjMCAuNjk0LS41NjIgMS4yNTYtMS4yNTYgMS4yNTZoLS44NTR2LTguNDU0aDIuMTF2LjY1N3EuMDAyLjAxMy4wMTUuMDE1bS0uMDg1IDIuMzA3YzAgLjc1My40OTkgMS4zMzMgMS4zNTcgMS4zMzNzMS4zNTYtLjU4IDEuMzU2LTEuMzMzYzAtLjczLS40OTgtMS4zNDUtMS4zNTYtMS4zNDVzLTEuMzU3LjYxNS0xLjM1NyAxLjM0NW03LjQxMS0yLjMwN3EuMDA4IDAgLjAxMy0uMDA3Yy4zODMtLjU4NiAxLjEtLjg2MyAxLjc5Mi0uODYzIDEuNzc0IDAgMy4wMDIgMS40ODQgMy4wMDIgMy4xODggMCAxLjcxNi0xLjIxNyAzLjE1My0yLjk3OSAzLjE1My0uNjcgMC0xLjM2NC0uMjM0LTEuODE3LS43MzVhLjAxNS4wMTUgMCAwIDAtLjAyNi4wMXYxLjc4YzAgLjY5NC0uNTYyIDEuMjU2LTEuMjU2IDEuMjU2aC0uODM5YS4wMTUuMDE1IDAgMCAxLS4wMTUtLjAxNXYtOC40MjRxLjAwMi0uMDE0LjAxNS0uMDE1aDIuMDhxLjAxNCAwIC4wMTUuMDE1di42NDJxLjAwMi4wMTQuMDE1LjAxNW0tLjA4NCAyLjMwN2MwIC43NTMuNDk4IDEuMzMzIDEuMzU2IDEuMzMzczEuMzU2LS41OCAxLjM1Ni0xLjMzM2MwLS43My0uNDk4LTEuMzQ1LTEuMzU2LTEuMzQ1cy0xLjM1Ni42MTUtMS4zNTYgMS4zNDVtNy4zNi01Ljc3My0xLjQzIDUuNDloMS4xODlhMS4yNiAxLjI2IDAgMCAwIDEuMjIxLS45NDVMNDAgMTQuMjMyeiIvPjxwYXRoIGZpbGwtcnVsZT0iZXZlbm9kZCIgZD0iTTM3LjExOCAyMC41YTEuMzM1IDEuMzM1IDAgMSAxLS4wMDIgMi42NyAxLjMzNSAxLjMzNSAwIDAgMSAuMDAyLTIuNjciIGNsaXAtcnVsZT0iZXZlbm9kZCIvPjxwYXRoIGQ9Ik0zNi40NjMgMTQuMzQzaC4wMDJsLjE2Ni40NjFoLjA3M2wuMTY2LS40NjJoLjAwM3YuNDYyaC4xMjV2LS41NzJoLS4yMDFsLS4xMy4zMzktLjEyOC0uMzM5aC0uMjAxdi41NzJoLjEyNHptLS41MDYuNDYxaC4xMzd2LS40NjJoLjE3NHYtLjExaC0uNDg2di4xMWguMTc1eiIvPjwvZz48ZGVmcz48Y2xpcFBhdGggaWQ9ImEiPjxwYXRoIGZpbGw9IiNmZmYiIGQ9Ik0wIDBoNDB2NDBIMHoiLz48L2NsaXBQYXRoPjwvZGVmcz48L3N2Zz4=",
 });
 
-const ExtraProviderLogoData = Object.freeze({"digikalaShop":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAYAAABXAvmHAAADsElEQVR4nOWaW4hUdRzHP//fOTNzzuzO7OzqShlFgdZLrinFYllJLGgmBl20Cy4rRUl3qiWrxyihoIIUofChB32rwKJS6sE7FcpI9lCUT1HQ6tpeprmcmfOP/39xwdwZZ8fd8k+fx3P5z/f7uxz+Z85PAZy5ekUuqvj3iFZPKMUitE5yCaIUZa3VcS1slZTe3XXyqxFlxMdl/00F/RpSuEFJK7VDlfxXfBN53y3xhkBp/UgcVA+JKRvHxJ8lEM0msTXvKkovlku1YZtBmSzgOILjCI4jOI7gOILjCI4jOI7gOILjCP8LA76HXHMFKpj9bZMKUva38LwZMpDwSd7XR8fe7QRPP4hKJWdVfDjYT8eX20jefbsN3IXwG54NUwT9awgHB1DpgPCpByDWlD74GD06PoPSQeUyBJvuJ3jsXhv9ti3PojoylHd9AeVKCxlI+AQb1hC+0G/FTx57ch3h5o2o9vTMic+2E776KMHjE+LtsUya9EsDpB5a1TATdQ3I3Byp9SvPE2rSHAyspf3D1/B6FqLC1l/mVDrAv+E6MjtfJ3h49XnlaYyl1q9C5uSmX0J6tEB0+Djegitt5P9JYlkPmZ1bqHy2n2jvEarfnkAXis0Jz6TxexeRXHkzydXLUZ3ZqTVUIqJDefRYof5apy/v03VPzs3R/vaLJPp666uJY/TIOPFvQ0T7jhLtP0r1+5/RI2O2XywiqM4M/vULSKy4kcStS5H53TbCiKq7dOXzgxQG30GfGZ1an6Lc0IC9KAxo27qZxB03Nf8E0tpGzWTRrtHRPlGKSjV3e6lCtOcwhefeQjdo4KYMnPOE2LgWlWljNtEj45R2fELp/Y8mA3DRBuzFYQp/WQ/pN57Bu+oyZoPayV/56+X3qH53wmbhgpqmY2Dyps4s4fMbbPPJvC7wLnI3Uq0R/zFM5dN9FN/dNdE7zWppxYDF9yYasq+XxPIleD3XTnuboUtlqvmfqB44RuXrb6j98AvU4mmt0bqBs3ge0pVFze8medtS/FuW4C9eiMpm7J825yrWtr6r+R+JDuaJDhwj/n1o4gkzTeEzZ2AqRKHmdCLzOlFtoVGOLpRsmehTf1ojM4VSlBvvhVoh1uihYWpDw/wbCI4jOI7gOILjCI4jOI7gOILjCI4jOI7gOGI2RDiK1hTFzB7gKBryYgYnzOwB7lH0td4mZurDDE44ZqIIantUbdtj35tOd92ZjYPqXWb2wHy+N1/A/2uFU2Fq3pSNibwR331q99jfoHZDiq1ghVcAAAAASUVORK5CYII=","tapsiShop":"data:image/png;base64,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"});
+const ExtraProviderLogoData = Object.freeze({"digikalaShop":"data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0MCA0MCIgZmlsbD0ibm9uZSI+PGcgY2xpcC1wYXRoPSJ1cmwoI2EpIj48cGF0aCBmaWxsPSIjZWQxOTQ0IiBkPSJNMTkuODA3IDI3LjY0NmguMDI2YzcuOTM1LS4wMDUgMTUuMDIxLTMuNjI3IDE5LjctOS4zMDZhMS4yOCAxLjI4IDAgMCAwLS4wOTItMS43MTRsLTMuNDAyLTMuNGEuNzY0Ljc2NCAwIDAgMC0xLjE0OC4wN2MtMy4zMjUgNC4zNTQtOC44MzQgNy4yMDItMTUuMDczIDcuMjA0LTYuMjM5IDAtMTEuNzQ5LTIuODUtMTUuMDc0LTcuMjAzYS43NjUuNzY1IDAgMCAwLTEuMTQ3LS4wN0wuMTk5IDE2LjYyOGExLjI4IDEuMjggMCAwIDAtLjA5MyAxLjcxM2M0LjY4IDUuNjggMTEuNzY5IDkuMzAyIDE5LjcgOS4zMDYiLz48L2c+PGRlZnM+PGNsaXBQYXRoIGlkPSJhIj48cGF0aCBmaWxsPSIjZmZmIiBkPSJNMCAwaDQwdjQwSDB6Ii8+PC9jbGlwUGF0aD48L2RlZnM+PC9zdmc+","tapsiShop":"data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0MCA0MCIgZmlsbD0ibm9uZSI+PHBhdGggZmlsbD0iI2YxNWEyMiIgZmlsbC1ydWxlPSJldmVub2RkIiBkPSJNNDAgMTYuMzE3SDE1Ljk5OFY4SDQwem0wIDE2LjYzNkgwdi04LjMxOGg0MHoiIGNsaXAtcnVsZT0iZXZlbm9kZCIvPjwvc3ZnPg=="});
 
 
 // ---- 13-ui.js ----
@@ -2632,7 +2666,7 @@ const UI = (() => {
 .wrap{color:var(--ink)}
 #pill{all:unset;cursor:pointer;display:inline-flex;gap:7px;align-items:center;padding:9px 16px;border-radius:999px;background:linear-gradient(135deg,#1a1a1a,#000);border:1px solid #d4af37;color:#f1c94e;font-weight:700;box-shadow:var(--shadow);user-select:none;font-family:inherit;font-size:13px}
 .icon{display:inline-block;width:16px;height:16px;flex:0 0 auto;vertical-align:middle}.icon-sm{width:14px;height:14px}
-.brand-logo{object-fit:contain;border-radius:4px;background:#fff}
+.brand-logo{display:block;object-fit:contain;border-radius:0;background:transparent}
 #pill:hover{filter:brightness(1.1)}
 #panel{position:relative;display:none;width:min(420px,calc(100vw - 20px));height:min(62vh,560px);max-height:min(62vh,560px);min-height:min(320px,62vh,calc(100vh - 16px));flex-direction:column;background:var(--panel);border:1px solid var(--line);border-radius:18px;box-shadow:var(--shadow);overflow:hidden}
 #panel.open{display:flex}
@@ -2736,6 +2770,7 @@ details.card summary{cursor:pointer;list-style:none}details.card summary::-webki
 .rejected-results summary>.icon{width:16px;height:16px;color:var(--acc2)}
 .rejected-results summary b{flex:1;color:var(--ink);font-size:11.5px}
 .rejected-results summary small{font-size:10px}
+.variant-unverified-note{margin:8px 0;color:var(--mut);font-size:10.5px;line-height:1.55}
 .rejected-results summary:after{content:"";width:7px;height:7px;border-left:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(-45deg);transition:transform .18s ease}
 .rejected-results[open] summary:after{transform:rotate(135deg)}
 .rejected-provider{padding-top:9px;margin-top:9px;border-top:1px solid var(--line)}
@@ -2847,8 +2882,9 @@ details.card summary{cursor:pointer;list-style:none}details.card summary::-webki
 .offer-top-row{align-items:flex-start}.offer-seller-group,.offer-source-score{display:flex;align-items:center;gap:7px;flex-wrap:wrap;min-width:0}
 .offer-match-evidence{position:relative;display:inline-flex;vertical-align:middle;color:var(--mut)}.offer-match-evidence>summary{display:grid;place-items:center;width:24px;height:24px;border:1px solid var(--line);border-radius:8px;cursor:pointer;list-style:none}.offer-match-evidence>summary::-webkit-details-marker{display:none}.offer-match-evidence[open]>summary{color:var(--acc2);border-color:var(--acc2)}.offer-match-evidence-body{position:absolute;z-index:5;top:calc(100% + 5px);right:0;width:min(245px,72vw);padding:9px 11px;border:1px solid var(--line);border-radius:10px;background:var(--panel);box-shadow:0 8px 22px rgba(0,0,0,.2);color:var(--ink);font-size:10.5px;line-height:1.65}.offer-match-evidence-body div+div{margin-top:3px}
 .offer-seller-group{flex:1 1 auto}.offer-seller-group>b{font-size:12px}.offer-diff{font-size:10.5px;white-space:nowrap}
-.offer-link{display:grid;place-items:center;flex:0 0 32px;width:32px;height:32px;border:1px solid var(--line);border-radius:9px;color:var(--acc2);text-decoration:none}
-.offer-link .icon{width:16px;height:16px}.offer-price{flex:0 0 auto;text-align:left;font-size:15px;font-weight:800;white-space:nowrap}
+.offer-actions{display:flex;align-items:flex-start;gap:4px;flex:0 0 auto}.offer-link,.offer-copy{display:grid;place-items:center;box-sizing:border-box;flex:0 0 32px;width:32px;height:32px;border:1px solid var(--line);border-radius:9px;color:var(--acc2);text-decoration:none}
+.offer-copy{appearance:none;padding:0;background:transparent;cursor:pointer}.offer-copy:hover:not(:disabled){background:var(--card);color:var(--ink)}.offer-copy:disabled{opacity:.55;cursor:wait}.offer-copy[data-copy-state="success"]{border-color:var(--good);color:var(--good);background:var(--good-soft)}.offer-copy[data-copy-state="error"]{border-color:var(--bad);color:var(--bad);background:color-mix(in srgb,var(--bad) 10%,transparent)}
+.offer-link .icon,.offer-copy .icon{width:16px;height:16px}.offer-price{flex:0 0 auto;text-align:left;font-size:15px;font-weight:800;white-space:nowrap}
 .offer-total-cost{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:7px;padding-top:6px;border-top:1px solid var(--line);color:var(--mut);font-size:10px}.offer-total-cost-label{display:inline-flex;align-items:center;gap:4px}.offer-total-cost .money{color:var(--ink);font-size:12px;font-weight:800}
 .offer-source{display:inline-flex;align-items:center;gap:5px;color:var(--mut);font-size:10px}.offer-source .brand-logo{width:15px;height:15px}
 .offer-source-score .match-score{font-size:10px}
@@ -2895,7 +2931,7 @@ select,input[type=number],input[type=text]{background:var(--card);color:var(--in
 .about-repo a,.contact-links a{display:grid;place-items:center;width:38px;height:38px;border:1px solid var(--line);border-radius:10px;background:var(--panel);color:var(--acc2);text-decoration:none}
 .about-repo a{display:inline-flex;width:auto;gap:6px;padding:0 10px;font-size:10.5px}
 .contact-links a .icon,.about-repo a .icon{width:18px;height:18px}
-.switch-copy .brand-logo,.source-chip-icon .brand-logo,.rejected-provider-title .brand-logo{display:block;object-fit:contain;background:#fff;border-radius:4px;box-shadow:0 0 0 1px rgba(255,255,255,.12)}
+.switch-copy .brand-logo,.source-chip-icon .brand-logo,.rejected-provider-title .brand-logo{display:block;object-fit:contain;background:transparent;border-radius:0;box-shadow:none}
 input[type=number]{width:130px}
 label.ck{display:flex;gap:6px;align-items:center;margin:5px 0;font-size:12px}
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px}.m{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:7px 9px}.m span{display:block;color:var(--mut);font-size:10.5px}.m b{font-size:13px}
@@ -2925,8 +2961,8 @@ svg text{font-family:inherit}
   const $ = s => root.querySelector(s);
   const ICON_VIEWBOXES = { toman: '0 0 14 16' };
   const icon = (name, size = 16, extraClass = '') => {
-    const classes = `icon${extraClass ? ' ' + extraClass : ''}`;
     const logo = ProviderLogoData[name] || ExtraProviderLogoData[name];
+    const classes = `icon${extraClass ? ' ' + extraClass : ''}`;
     if (logo) return `<img class="${classes} brand-logo" width="${size}" height="${size}" src="${logo}" alt="" aria-hidden="true">`;
     return `<svg class="${classes}" width="${size}" height="${size}" viewBox="${ICON_VIEWBOXES[name] || '0 0 24 24'}" aria-hidden="true" focusable="false">${ICONS[name] || ''}</svg>`;
   };
@@ -3023,6 +3059,13 @@ svg text{font-family:inherit}
       '<button type="button" class="' + (verdict === 'correct' ? 'feedback-correct' : '') + '" data-act="matchFeedback" data-verdict="correct" data-offer-index="' + index + '" title="تطبیق درست" aria-label="تطبیق درست" aria-pressed="' + (verdict === 'correct') + '">' + icon('check', 14) + '</button>' +
       '<button type="button" class="' + (verdict === 'wrong' ? 'feedback-wrong' : '') + '" data-act="matchFeedback" data-verdict="wrong" data-offer-index="' + index + '" title="محصول اشتباه" aria-label="محصول اشتباه" aria-pressed="' + (verdict === 'wrong') + '">' + icon('close', 14) + '</button>' + reasonEditor + '</div>';
   };
+  function offerActionGroup(offer) {
+    const index = S.offers.indexOf(offer);
+    return `<span class="offer-actions">${offerSellerLink(offer)}<button type="button" class="offer-copy" data-act="copyFinanceOffer" data-offer-index="${index}" title="کپی برای برنامه مالی" aria-label="کپی پیشنهاد برای برنامه مالی" aria-live="polite">${icon('clipboardCopy')}</button></span>`;
+  }
+  function offerSellerLink(offer) {
+    return offer.sellerUrl ? `<a class="offer-link" data-offer-link="true" href="${U.esc(offer.sellerUrl)}" target="_blank" rel="noopener noreferrer" title="بازکردن صفحهٔ فروشنده" aria-label="بازکردن صفحهٔ فروشنده">${icon('link')}</a>` : '';
+  }
   const MATCH_SCORE_TONE = { high: 'good', medium: 'warn', low: 'bad' };
   const STATUS = { ok: ['فعال', 'good'], loading: ['در حال دریافت…', ''], empty: ['بدون نتیجه', 'warn'], 'no-match': ['تطبیقی پیدا نشد', 'warn'], error: ['خطا', 'bad'], unavailable: ['در دسترس نیست', ''], off: ['خاموش', ''] };
 
@@ -3071,12 +3114,12 @@ svg text{font-family:inherit}
     const sourceErrors = Object.entries(srcs).filter(([id, st]) => (!sourceFilter || sourceFilter.has(id)) && st.error);
     const allOffers = S.offers.filter(offer => !sourceFilter || sourceFilter.has(offer.sourceId));
     const feedbackPartition = App.partitionMatchFeedback(allOffers);
-    const rejectedOffers = feedbackPartition.rejected, offers = feedbackPartition.visible;
+    const rejectedOffers = feedbackPartition.rejected;
+    const variantUnverifiedOffers = !S.freeSearch ? feedbackPartition.visible.filter(isOfferVariantUnverified) : [];
+    const offers = S.freeSearch ? feedbackPartition.visible : feedbackPartition.visible.filter(offer => !isOfferVariantUnverified(offer));
     offers.sort((a, b) => {
       const stockOrder = Number(a.availabilityStatus !== 'available') - Number(b.availabilityStatus !== 'available');
       if (stockOrder) return stockOrder;
-      const variantOrder = Number(isOfferVariantUnverified(a)) - Number(isOfferVariantUnverified(b));
-      if (variantOrder) return variantOrder;
       return S.sort === 'name' ? a.seller.localeCompare(b.seller, 'fa') : S.sort === 'desc' ? b.price - a.price : a.price - b.price;
     });
     if (offers.length) {
@@ -3094,8 +3137,8 @@ svg text{font-family:inherit}
       const bestPrice = S.freeSearch || !eligibleBestPrices.length ? null : Math.min(...eligibleBestPrices);
       const shown = S.showAll ? offers : offers.slice(0, 5);
       if (S.table) {
-        if (S.freeSearch) h += '<table class="tb"><thead><tr><th>کالا</th><th>فروشنده</th><th>قیمت</th><th></th></tr></thead><tbody>' + shown.map(o => `<tr><td>${U.esc(o.matchTitle || S.searchQuery)}</td><td>${U.esc(o.seller)}</td><td><b>${money(o.price, 12)}</b></td><td>${o.sellerUrl ? `<a data-offer-link="true" style="color:var(--acc)" href="${U.esc(o.sellerUrl)}" target="_blank" rel="noopener noreferrer" title="بازکردن صفحهٔ فروشنده" aria-label="بازکردن صفحهٔ فروشنده">${icon('link', 14, 'icon-sm')}</a>` : ''}</td></tr>`).join('') + '</tbody></table>';
-        else h += '<table class="tb">' + shown.map(o => { const variantUnknown = isOfferVariantUnverified(o), diff = o.availabilityStatus === 'available' && !variantUnknown && p.price ? (o.price - p.price) / p.price * 100 : null, pct = variantUnknown ? '' : matchPercent(o), tone = MATCH_SCORE_TONE[o.matchLevel] || '', stock = o.availabilityStatus === 'available' ? '' : `<span class="chip warn" title="موجودی از منبع فروش تأیید نشده">${icon('shield', 12)}نامشخص</span>`; return `<tr class="${o.price === bestPrice && o.matchLevel !== 'low' && o.availabilityStatus === 'available' && !variantUnknown ? 'best' : ''}"><td>${pct ? `<span class="chip ${tone} match-score" title="${pct}" aria-label="${pct}">${pct}</span> ` : ''}${U.esc(o.seller)} ${stock} ${offerVariantTag(o)}</td><td><b>${money(o.price, 12)}</b></td><td class="${diff != null && diff < -0.5 ? 'good' : diff > 0.5 ? 'bad' : 'muted'}">${diff == null ? '' : (diff < 0 ? '−' : diff > 0 ? '+' : '') + U.fmtPct(Math.abs(diff))}</td><td>${o.sellerUrl ? `<a data-offer-link="true" style="color:var(--acc)" href="${U.esc(o.sellerUrl)}" target="_blank" rel="noopener noreferrer" title="بازکردن صفحهٔ فروشنده" aria-label="بازکردن صفحهٔ فروشنده">${icon('link', 14, 'icon-sm')}</a>` : ''}</td></tr>`; }).join('') + '</table>';
+        if (S.freeSearch) h += '<table class="tb"><thead><tr><th>کالا</th><th>فروشنده</th><th>قیمت</th><th></th></tr></thead><tbody>' + shown.map(o => `<tr><td>${U.esc(o.matchTitle || S.searchQuery)}</td><td>${U.esc(o.seller)}</td><td><b>${money(o.price, 12)}</b></td><td>${offerActionGroup(o)}</td></tr>`).join('') + '</tbody></table>';
+        else h += '<table class="tb">' + shown.map(o => { const variantUnknown = isOfferVariantUnverified(o), diff = o.availabilityStatus === 'available' && !variantUnknown && p.price ? (o.price - p.price) / p.price * 100 : null, pct = variantUnknown ? '' : matchPercent(o), tone = MATCH_SCORE_TONE[o.matchLevel] || '', stock = o.availabilityStatus === 'available' ? '' : `<span class="chip warn" title="موجودی از منبع فروش تأیید نشده">${icon('shield', 12)}نامشخص</span>`; return `<tr class="${o.price === bestPrice && o.matchLevel !== 'low' && o.availabilityStatus === 'available' && !variantUnknown ? 'best' : ''}"><td>${pct ? `<span class="chip ${tone} match-score" title="${pct}" aria-label="${pct}">${pct}</span> ` : ''}${U.esc(o.seller)} ${stock} ${offerVariantTag(o)}</td><td><b>${money(o.price, 12)}</b></td><td class="${diff != null && diff < -0.5 ? 'good' : diff > 0.5 ? 'bad' : 'muted'}">${diff == null ? '' : (diff < 0 ? '−' : diff > 0 ? '+' : '') + U.fmtPct(Math.abs(diff))}</td><td>${offerActionGroup(o)}</td></tr>`; }).join('') + '</table>';
       }
       else for (const o of shown) {
         const variantUnknown = isOfferVariantUnverified(o);
@@ -3109,15 +3152,16 @@ svg text{font-family:inherit}
           ? `<div class="offer-total-cost"><span class="offer-total-cost-label">${icon('bag', 12)}جمع با ارسال</span><strong>${money(o.price + o.shippingCost, 12)}</strong></div>` : '';
         const lowPrice = !S.freeSearch && o.availabilityStatus === 'available' && !variantUnknown && comparableMedian && o.matchLevel !== 'low' && o.price <= comparableMedian * .65;
         const priceSignal = lowPrice ? `<span class="chip warn" title="${U.toFa(Math.round((1 - o.price / comparableMedian) * 100))}٪ پایین‌تر از میانهٔ قیمت‌های همسان؛ شرایط فروش و موجودی را بررسی کنید.">قیمت غیرمعمول</span>` : '';
-        const offerLink = o.sellerUrl ? `<a class="offer-link" data-offer-link="true" href="${U.esc(o.sellerUrl)}" target="_blank" rel="noopener noreferrer" title="بازکردن صفحهٔ فروشنده" aria-label="بازکردن صفحهٔ فروشنده">${icon('link')}</a>` : '';
         const productTitle = S.freeSearch ? `<div class="free-search-product-title">${U.esc(o.matchTitle || S.searchQuery)}</div>` : '';
         const bestBadge = !S.freeSearch && o.availabilityStatus === 'available' && !variantUnknown && o.price === bestPrice && o.matchLevel !== 'low' ? '<span class="chip good">ارزان‌ترین</span>' : '';
-        h += `<article class="card offer ${bestBadge ? 'best' : ''}">${productTitle}<div class="offer-top-row"><div class="offer-seller-group"><b>${U.esc(o.seller)}</b>${bestBadge}<span class="offer-diff">${dd}</span>${priceSignal}${infoTags}</div>${offerLink}</div><div class="offer-bottom-row"><div class="offer-source-score"><span class="offer-source">${icon(source?.icon || 'global', 15)}<span>${U.esc(source?.label || o.sourceId)} · ${checked}</span></span>${pct ? `<span class="chip ${tone} match-score" title="${pct}" aria-label="${pct}">${pct}</span>` : ''}${evidenceDetails}</div><strong class="offer-price">${money(o.price, 14)}</strong></div>${deliveredTotal}</article>`;
+        h += `<article class="card offer ${bestBadge ? 'best' : ''}">${productTitle}<div class="offer-top-row"><div class="offer-seller-group"><b>${U.esc(o.seller)}</b>${bestBadge}<span class="offer-diff">${dd}</span>${priceSignal}${infoTags}</div>${offerActionGroup(o)}</div><div class="offer-bottom-row"><div class="offer-source-score"><span class="offer-source">${icon(source?.icon || 'global', 15)}<span>${U.esc(source?.label || o.sourceId)} · ${checked}</span></span>${pct ? `<span class="chip ${tone} match-score" title="${pct}" aria-label="${pct}">${pct}</span>` : ''}${evidenceDetails}</div><strong class="offer-price">${money(o.price, 14)}</strong></div>${deliveredTotal}</article>`;
       }
       if (offers.length > 5) h += `<div class="btns"><button class="btn sec" data-act="toggleAll">${S.showAll ? 'نمایش کمتر' : 'نمایش همهٔ ' + U.toFa(offers.length) + ' مورد'}</button></div>`;
     } else if (!S.running && sourceErrors.length) {
       const [sourceId, sourceError] = sourceErrors[0], sourceName = Sources.registry[sourceId]?.label || sourceId;
       h += `<div class="empty-state" role="status"><span class="empty-state-icon">${icon('shield', 18)}</span><div class="empty-state-copy"><b>پاسخ قیمت‌ها دریافت نشد</b><p>${U.esc(sourceName)} خطا داد: ${U.esc(sourceError.error)}. پس از رفع محدودیت سرویس، دوباره تلاش کنید.</p></div><button class="btn sec icon-btn empty-state-action" data-act="${S.freeSearch ? 'manualSearch' : 'compare'}">${iconText('refresh', 'تلاش دوباره')}</button></div>`;
+    } else if (variantUnverifiedOffers.length) {
+      h += '<div class="empty-state" role="status"><span class="empty-state-icon">' + icon('tag', 18) + '</span><div class="empty-state-copy"><b>رنگ انتخاب‌شده تأیید نشد</b><p>نتیجه‌هایی که مدل را دارند اما رنگشان از اطلاعات فروشنده قابل‌تأیید نیست، در بخش جداگانه نگه داشته شده‌اند و با قیمت‌های هم‌رنگ مقایسه نمی‌شوند.</p></div></div>';
     } else if (rejectedOffers.length) {
       h += '<div class="empty-state" role="status"><span class="empty-state-icon">' + icon('check', 18) + '</span><div class="empty-state-copy"><b>پیشنهادهای اشتباه کنار گذاشته شدند</b><p>بازخورد شما برای همین کالا ذخیره شده است؛ از بخش بستهٔ «ردشده با بازخورد شما» می‌توانید آن را برگردانید.</p></div></div>';
     } else if (S.offers.length && sourceFilter) {
@@ -3136,6 +3180,13 @@ svg text{font-family:inherit}
         ? `<button class="btn sec icon-btn empty-state-action" data-act="resetSourceFilter">${iconText('refresh', 'نمایش همه')}</button>`
         : S.freeSearch ? '' : `<div class="empty-state-actions">${canBroaden ? `<button class="btn sec icon-btn" data-act="relatedSearch" ${S.running ? 'disabled' : ''}>${iconText('search', 'جست‌وجوی گسترده‌تر')}</button>` : ''}<button class="btn sec icon-btn" data-act="manual">${iconText('wallet', 'ثبت قیمت دستی')}</button></div>`;
       h += `<div class="empty-state" role="status"><span class="empty-state-icon">${icon('search', 18)}</span><div class="empty-state-copy"><b>${title}</b><p>${detail}</p></div>${action}</div>`;
+    }
+    if (variantUnverifiedOffers.length) {
+      const items = variantUnverifiedOffers.map(offer => {
+        const source = Sources.registry[offer.sourceId];
+        return '<div class="user-rejected-row"><div class="user-rejected-copy"><b>' + U.esc(offer.seller) + '</b><small>' + icon(source?.icon || 'global', 12) + ' ' + U.esc(source?.label || offer.sourceId) + ' · رنگ انتخاب‌شده تأیید نشده · ' + money(offer.price, 12) + '</small></div><span class="offer-actions">' + offerSellerLink(offer) + '</span></div>';
+      }).join('');
+      h += '<details class="card rejected-results variant-unverified-results"><summary><b>رنگ واریانت فروشنده تأیید نشده</b><small>' + U.toFa(variantUnverifiedOffers.length) + ' مورد</small></summary><p class="variant-unverified-note">این صفحهٔ فروش اطلاعات کافی برای تأیید رنگ انتخاب‌شده ندارد؛ این قیمت‌ها در ارزان‌ترین فروشنده و اختلاف قیمت لحاظ نمی‌شوند.</p><div class="user-rejected-offers">' + items + '</div></details>';
     }
     const rejectedGroups = S.freeSearch ? [] : Object.entries(srcs).filter(([id, st]) => (!sourceFilter || sourceFilter.has(id)) && st.nearMiss?.length);
     if (rejectedGroups.length) {
@@ -3308,6 +3359,22 @@ svg text{font-family:inherit}
       text: `${new Date(entry.t).toLocaleTimeString('en-GB')} [${entry.scope}] ${entry.msg}`
     }));
   }
+  async function copyTextToClipboard(text) {
+    try {
+      if (navigator.clipboard?.writeText) { await navigator.clipboard.writeText(text); return true; }
+    } catch {}
+    if (typeof document.execCommand !== 'function') return false;
+    const field = document.createElement('textarea');
+    field.value = text;
+    field.setAttribute('readonly', '');
+    Object.assign(field.style, { position: 'fixed', left: '-9999px', top: '0', opacity: '0' });
+    try {
+      (document.body || document.documentElement).appendChild(field);
+      field.focus(); field.select(); field.setSelectionRange(0, text.length);
+      return document.execCommand('copy');
+    } catch { return false; }
+    finally { field.remove(); }
+  }
   async function copyDiagnostics() {
     const status = $('#diagnosticsCopyStatus');
     const button = $('[data-act="copyDiagnostics"]');
@@ -3318,24 +3385,7 @@ svg text{font-family:inherit}
     status.classList.remove('bad');
     status.textContent = '';
     try {
-      let copied = false;
-      try {
-        if (navigator.clipboard?.writeText) {
-          await navigator.clipboard.writeText(report);
-          copied = true;
-        }
-      } catch {}
-      if (!copied && typeof document.execCommand === 'function') {
-        const field = document.createElement('textarea');
-        field.value = report;
-        field.setAttribute('readonly', '');
-        Object.assign(field.style, { position: 'fixed', left: '-9999px', top: '0', opacity: '0' });
-        (document.body || document.documentElement).appendChild(field);
-        field.focus(); field.select(); field.setSelectionRange(0, report.length);
-        copied = document.execCommand('copy');
-        field.remove();
-      }
-      if (!copied) throw new Error('Clipboard is unavailable');
+      if (!await copyTextToClipboard(report)) throw new Error('Clipboard is unavailable');
       status.textContent = 'گزارش عیب‌یابی کپی شد';
     } catch {
       status.classList.add('bad');
@@ -3661,6 +3711,31 @@ svg text{font-family:inherit}
       if (t.dataset.rm) { const p = db.products[t.dataset.rm]; if (p) p.watch = false; Store.save(); return render(); }
       const a = t.dataset.act;
       if (a === 'copyDiagnostics') return copyDiagnostics();
+      else if (a === 'copyFinanceOffer') {
+        const index = Number(t.dataset.offerIndex), offer = S.offers[index];
+        if (!Number.isInteger(index) || !offer) return;
+        const reset = () => {
+          if (!t.isConnected) return;
+          t.dataset.copyState = '';
+          t.title = 'کپی برای برنامه مالی';
+          t.setAttribute('aria-label', 'کپی پیشنهاد برای برنامه مالی');
+          t.innerHTML = icon('clipboardCopy');
+        };
+        t.disabled = true;
+        try {
+          const payload = Exporter.financeOfferJson(S.product, offer);
+          if (!await copyTextToClipboard(payload)) throw new Error('Clipboard is unavailable');
+          t.dataset.copyState = 'success'; t.title = 'اطلاعات پیشنهاد کپی شد';
+          t.setAttribute('aria-label', 'اطلاعات پیشنهاد برای برنامه مالی کپی شد'); t.innerHTML = icon('check');
+        } catch {
+          t.dataset.copyState = 'error'; t.title = 'کپی انجام نشد؛ دوباره تلاش کنید';
+          t.setAttribute('aria-label', 'کپی اطلاعات پیشنهاد انجام نشد'); t.innerHTML = icon('close');
+        } finally {
+          t.disabled = false;
+          setTimeout(reset, 1800);
+        }
+        return;
+      }
       else if (a === 'matchFeedback' || a === 'restoreMatchFeedback') {
         const index = Number(t.dataset.offerIndex), offer = S.offers[index];
         if (!Number.isInteger(index) || !offer) return;
@@ -3854,7 +3929,7 @@ const Main = (() => {
     };
     const run = () => { try { check(); } catch (e) { Log.error('main', e.message); } };
     setTimeout(run, 600); setInterval(run, 1500);
-    Log.info('main', 'تخفیف‌سنج 15.2.64 آماده شد');
+    Log.info('main', 'تخفیف‌سنج 15.2.65 آماده شد');
   }
   return { init };
 })();

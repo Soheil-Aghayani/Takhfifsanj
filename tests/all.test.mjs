@@ -289,6 +289,59 @@ test('export/import CSV roundtrip; store rows are never imported as local', () =
   assert.throws(() => api.Exporter.parseCsv('a,b\n1,2'));
 });
 
+test('finance plan clipboard export follows v1 schema and keeps only canonical offer details', () => {
+  const { api } = makeEnv();
+  const checkedAt = Date.UTC(2026, 10, 25, 12, 0, 0);
+  const product = {
+    title: 'کابل انکر مدل A8753', variantTitle: 'مشکی',
+    url: 'https://www.digikala.com/product/dkp-1/cable/?variant_id=42&utm_source=mail#price'
+  };
+  const offer = api.Model.offer({
+    sourceId: 'basalam', seller: 'فروشگاه نمونه', price: 1_234_000,
+    shippingCost: null, availabilityStatus: 'unknown', ts: checkedAt,
+    sellerUrl: 'https://shop.example/product/1?variant_id=42&utm_campaign=test&torob_clid=abc#seller'
+  });
+  const json = api.Exporter.financeOfferJson(product, offer), data = JSON.parse(json);
+  assert.deepEqual(Object.keys(data), ['schema', 'title', 'variant', 'seller', 'priceToman', 'shippingToman', 'stockStatus', 'url', 'source', 'checkedAt']);
+  assert.deepEqual(data, {
+    schema: 'ir.soheilaghayani.finance.offer/v1', title: 'کابل انکر مدل A8753', variant: 'مشکی', seller: 'فروشگاه نمونه',
+    priceToman: 1_234_000, shippingToman: null, stockStatus: 'unknown',
+    url: 'https://shop.example/product/1?variant_id=42', source: 'Takhfifsanj', checkedAt: new Date(checkedAt).toISOString()
+  });
+  const redirectOffer = api.Model.offer({ sourceId: 'emalls', seller: 'فروشگاه نمونه', price: 1, sellerUrl: 'https://click.emalls.ir/click?itemid=1&sig=secret' });
+  assert.equal(JSON.parse(api.Exporter.financeOfferJson(product, redirectOffer)).url, 'https://www.digikala.com/product/dkp-1/cable/?variant_id=42');
+  assert.throws(() => api.Exporter.financeOfferJson({ url: '' }, api.Model.offer({ seller: 'فروشگاه', price: 1 })), /پیوند معتبر/);
+});
+
+test('UI: finance plan copy action works in both offer card and table views', async () => {
+  const { api, w } = makeEnv();
+  api.Store.load();
+  const key = 'digikala.com:finance-copy';
+  api.Store.get().settings.tab = 'compare';
+  Object.assign(api.App.state, {
+    tab: 'compare', key,
+    product: { key, host: 'digikala.com', id: '1', title: 'اسپیکر نمونه Clip 5', variantTitle: 'صورتی', variantId: '42', price: 1200000, url: 'https://www.digikala.com/product/dkp-1/speaker/?variant_id=42' },
+    sources: { torob: { status: 'ok', count: 1 } },
+    offers: [api.Model.offer({ sourceId: 'torob', seller: 'فروشگاه نمونه', price: 1100000, availabilityStatus: 'available', shippingCost: null, sellerUrl: 'https://shop.example/product/1', ts: Date.UTC(2026, 10, 25) })],
+    freeSearch: false, running: false, table: false, showAll: false, sort: 'price'
+  });
+  let copied = '';
+  Object.defineProperty(w.navigator, 'clipboard', { configurable: true, value: { writeText: async value => { copied = value; } } });
+  api.UI.mount();
+  const root = w.document.getElementById('ghafel-pro-host').shadowRoot;
+  let button = root.querySelector('.offer-copy');
+  assert.ok(button, 'offer card should expose the clipboard action');
+  button.click(); await new Promise(resolve => w.setTimeout(resolve, 0));
+  assert.equal(JSON.parse(copied).variant, 'صورتی');
+  assert.equal(button.dataset.copyState, 'success');
+  root.querySelector('[data-act="toggleTable"]').click();
+  button = root.querySelector('.offer-copy');
+  assert.ok(button, 'table row should expose the clipboard action');
+  button.click(); await new Promise(resolve => w.setTimeout(resolve, 0));
+  assert.equal(JSON.parse(copied).seller, 'فروشگاه نمونه');
+  w.close();
+});
+
 test('match-learning export contains only explicit labels and product titles, not user or listing identifiers', () => {
   const { api, w } = makeEnv(); api.Store.load();
   const offer = api.Model.offer({ sourceId: 'tapsi_shop', seller: 'فروشنده نمونه', sellerUrl: 'https://tapsi.shop/product/private-id/item', productId: 'private-id', price: 123000, matchTitle: 'کابل مدل A8753 طول 1.8 متر' });
@@ -696,7 +749,7 @@ test('UI v14: tab memory, table view, edge snap, shortcut, manual search and vie
   assert.equal(host.style.left, '8px'); assert.equal(host.style.top, '290px');
   host.style.left = '0px'; host.style.top = '0px'; ev(pill, 'pointerdown', 10, 10); ev(pill, 'pointermove', 1000, 300); ev(pill, 'pointerup', 1000, 300); assert.equal(host.style.left, '866px');
   const css = root.querySelector('style').textContent;
-  assert.ok(css.includes('height:min(78vh,700px)')); assert.equal(root.querySelector('#rs'), null);
+  assert.ok(css.includes('height:min(62vh,560px)')); assert.ok(css.includes('height:min(62dvh,560px)')); assert.equal(root.querySelector('#rs'), null);
   w.document.dispatchEvent(new w.KeyboardEvent('keydown', { altKey: true, shiftKey: true, code: 'KeyG', bubbles: true }));
   api.Main.init(); w.document.dispatchEvent(new w.KeyboardEvent('keydown', { altKey: true, shiftKey: true, code: 'KeyG', bubbles: true }));
   assert.ok(root.querySelector('#panel').classList.contains('open'));

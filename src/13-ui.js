@@ -10,7 +10,7 @@ const UI = (() => {
 .wrap{color:var(--ink)}
 #pill{all:unset;cursor:pointer;display:inline-flex;gap:7px;align-items:center;padding:9px 16px;border-radius:999px;background:linear-gradient(135deg,#1a1a1a,#000);border:1px solid #d4af37;color:#f1c94e;font-weight:700;box-shadow:var(--shadow);user-select:none;font-family:inherit;font-size:13px}
 .icon{display:inline-block;width:16px;height:16px;flex:0 0 auto;vertical-align:middle}.icon-sm{width:14px;height:14px}
-.brand-logo{object-fit:contain;border-radius:4px;background:#fff}
+.brand-logo{display:block;object-fit:contain;border-radius:0;background:transparent}
 #pill:hover{filter:brightness(1.1)}
 #panel{position:relative;display:none;width:min(420px,calc(100vw - 20px));height:min(62vh,560px);max-height:min(62vh,560px);min-height:min(320px,62vh,calc(100vh - 16px));flex-direction:column;background:var(--panel);border:1px solid var(--line);border-radius:18px;box-shadow:var(--shadow);overflow:hidden}
 #panel.open{display:flex}
@@ -114,6 +114,7 @@ details.card summary{cursor:pointer;list-style:none}details.card summary::-webki
 .rejected-results summary>.icon{width:16px;height:16px;color:var(--acc2)}
 .rejected-results summary b{flex:1;color:var(--ink);font-size:11.5px}
 .rejected-results summary small{font-size:10px}
+.variant-unverified-note{margin:8px 0;color:var(--mut);font-size:10.5px;line-height:1.55}
 .rejected-results summary:after{content:"";width:7px;height:7px;border-left:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(-45deg);transition:transform .18s ease}
 .rejected-results[open] summary:after{transform:rotate(135deg)}
 .rejected-provider{padding-top:9px;margin-top:9px;border-top:1px solid var(--line)}
@@ -225,8 +226,9 @@ details.card summary{cursor:pointer;list-style:none}details.card summary::-webki
 .offer-top-row{align-items:flex-start}.offer-seller-group,.offer-source-score{display:flex;align-items:center;gap:7px;flex-wrap:wrap;min-width:0}
 .offer-match-evidence{position:relative;display:inline-flex;vertical-align:middle;color:var(--mut)}.offer-match-evidence>summary{display:grid;place-items:center;width:24px;height:24px;border:1px solid var(--line);border-radius:8px;cursor:pointer;list-style:none}.offer-match-evidence>summary::-webkit-details-marker{display:none}.offer-match-evidence[open]>summary{color:var(--acc2);border-color:var(--acc2)}.offer-match-evidence-body{position:absolute;z-index:5;top:calc(100% + 5px);right:0;width:min(245px,72vw);padding:9px 11px;border:1px solid var(--line);border-radius:10px;background:var(--panel);box-shadow:0 8px 22px rgba(0,0,0,.2);color:var(--ink);font-size:10.5px;line-height:1.65}.offer-match-evidence-body div+div{margin-top:3px}
 .offer-seller-group{flex:1 1 auto}.offer-seller-group>b{font-size:12px}.offer-diff{font-size:10.5px;white-space:nowrap}
-.offer-link{display:grid;place-items:center;flex:0 0 32px;width:32px;height:32px;border:1px solid var(--line);border-radius:9px;color:var(--acc2);text-decoration:none}
-.offer-link .icon{width:16px;height:16px}.offer-price{flex:0 0 auto;text-align:left;font-size:15px;font-weight:800;white-space:nowrap}
+.offer-actions{display:flex;align-items:flex-start;gap:4px;flex:0 0 auto}.offer-link,.offer-copy{display:grid;place-items:center;box-sizing:border-box;flex:0 0 32px;width:32px;height:32px;border:1px solid var(--line);border-radius:9px;color:var(--acc2);text-decoration:none}
+.offer-copy{appearance:none;padding:0;background:transparent;cursor:pointer}.offer-copy:hover:not(:disabled){background:var(--card);color:var(--ink)}.offer-copy:disabled{opacity:.55;cursor:wait}.offer-copy[data-copy-state="success"]{border-color:var(--good);color:var(--good);background:var(--good-soft)}.offer-copy[data-copy-state="error"]{border-color:var(--bad);color:var(--bad);background:color-mix(in srgb,var(--bad) 10%,transparent)}
+.offer-link .icon,.offer-copy .icon{width:16px;height:16px}.offer-price{flex:0 0 auto;text-align:left;font-size:15px;font-weight:800;white-space:nowrap}
 .offer-total-cost{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:7px;padding-top:6px;border-top:1px solid var(--line);color:var(--mut);font-size:10px}.offer-total-cost-label{display:inline-flex;align-items:center;gap:4px}.offer-total-cost .money{color:var(--ink);font-size:12px;font-weight:800}
 .offer-source{display:inline-flex;align-items:center;gap:5px;color:var(--mut);font-size:10px}.offer-source .brand-logo{width:15px;height:15px}
 .offer-source-score .match-score{font-size:10px}
@@ -273,7 +275,7 @@ select,input[type=number],input[type=text]{background:var(--card);color:var(--in
 .about-repo a,.contact-links a{display:grid;place-items:center;width:38px;height:38px;border:1px solid var(--line);border-radius:10px;background:var(--panel);color:var(--acc2);text-decoration:none}
 .about-repo a{display:inline-flex;width:auto;gap:6px;padding:0 10px;font-size:10.5px}
 .contact-links a .icon,.about-repo a .icon{width:18px;height:18px}
-.switch-copy .brand-logo,.source-chip-icon .brand-logo,.rejected-provider-title .brand-logo{display:block;object-fit:contain;background:#fff;border-radius:4px;box-shadow:0 0 0 1px rgba(255,255,255,.12)}
+.switch-copy .brand-logo,.source-chip-icon .brand-logo,.rejected-provider-title .brand-logo{display:block;object-fit:contain;background:transparent;border-radius:0;box-shadow:none}
 input[type=number]{width:130px}
 label.ck{display:flex;gap:6px;align-items:center;margin:5px 0;font-size:12px}
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px}.m{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:7px 9px}.m span{display:block;color:var(--mut);font-size:10.5px}.m b{font-size:13px}
@@ -303,8 +305,8 @@ svg text{font-family:inherit}
   const $ = s => root.querySelector(s);
   const ICON_VIEWBOXES = { toman: '0 0 14 16' };
   const icon = (name, size = 16, extraClass = '') => {
-    const classes = `icon${extraClass ? ' ' + extraClass : ''}`;
     const logo = ProviderLogoData[name] || ExtraProviderLogoData[name];
+    const classes = `icon${extraClass ? ' ' + extraClass : ''}`;
     if (logo) return `<img class="${classes} brand-logo" width="${size}" height="${size}" src="${logo}" alt="" aria-hidden="true">`;
     return `<svg class="${classes}" width="${size}" height="${size}" viewBox="${ICON_VIEWBOXES[name] || '0 0 24 24'}" aria-hidden="true" focusable="false">${ICONS[name] || ''}</svg>`;
   };
@@ -401,6 +403,13 @@ svg text{font-family:inherit}
       '<button type="button" class="' + (verdict === 'correct' ? 'feedback-correct' : '') + '" data-act="matchFeedback" data-verdict="correct" data-offer-index="' + index + '" title="تطبیق درست" aria-label="تطبیق درست" aria-pressed="' + (verdict === 'correct') + '">' + icon('check', 14) + '</button>' +
       '<button type="button" class="' + (verdict === 'wrong' ? 'feedback-wrong' : '') + '" data-act="matchFeedback" data-verdict="wrong" data-offer-index="' + index + '" title="محصول اشتباه" aria-label="محصول اشتباه" aria-pressed="' + (verdict === 'wrong') + '">' + icon('close', 14) + '</button>' + reasonEditor + '</div>';
   };
+  function offerActionGroup(offer) {
+    const index = S.offers.indexOf(offer);
+    return `<span class="offer-actions">${offerSellerLink(offer)}<button type="button" class="offer-copy" data-act="copyFinanceOffer" data-offer-index="${index}" title="کپی برای برنامه مالی" aria-label="کپی پیشنهاد برای برنامه مالی" aria-live="polite">${icon('clipboardCopy')}</button></span>`;
+  }
+  function offerSellerLink(offer) {
+    return offer.sellerUrl ? `<a class="offer-link" data-offer-link="true" href="${U.esc(offer.sellerUrl)}" target="_blank" rel="noopener noreferrer" title="بازکردن صفحهٔ فروشنده" aria-label="بازکردن صفحهٔ فروشنده">${icon('link')}</a>` : '';
+  }
   const MATCH_SCORE_TONE = { high: 'good', medium: 'warn', low: 'bad' };
   const STATUS = { ok: ['فعال', 'good'], loading: ['در حال دریافت…', ''], empty: ['بدون نتیجه', 'warn'], 'no-match': ['تطبیقی پیدا نشد', 'warn'], error: ['خطا', 'bad'], unavailable: ['در دسترس نیست', ''], off: ['خاموش', ''] };
 
@@ -449,12 +458,12 @@ svg text{font-family:inherit}
     const sourceErrors = Object.entries(srcs).filter(([id, st]) => (!sourceFilter || sourceFilter.has(id)) && st.error);
     const allOffers = S.offers.filter(offer => !sourceFilter || sourceFilter.has(offer.sourceId));
     const feedbackPartition = App.partitionMatchFeedback(allOffers);
-    const rejectedOffers = feedbackPartition.rejected, offers = feedbackPartition.visible;
+    const rejectedOffers = feedbackPartition.rejected;
+    const variantUnverifiedOffers = !S.freeSearch ? feedbackPartition.visible.filter(isOfferVariantUnverified) : [];
+    const offers = S.freeSearch ? feedbackPartition.visible : feedbackPartition.visible.filter(offer => !isOfferVariantUnverified(offer));
     offers.sort((a, b) => {
       const stockOrder = Number(a.availabilityStatus !== 'available') - Number(b.availabilityStatus !== 'available');
       if (stockOrder) return stockOrder;
-      const variantOrder = Number(isOfferVariantUnverified(a)) - Number(isOfferVariantUnverified(b));
-      if (variantOrder) return variantOrder;
       return S.sort === 'name' ? a.seller.localeCompare(b.seller, 'fa') : S.sort === 'desc' ? b.price - a.price : a.price - b.price;
     });
     if (offers.length) {
@@ -472,8 +481,8 @@ svg text{font-family:inherit}
       const bestPrice = S.freeSearch || !eligibleBestPrices.length ? null : Math.min(...eligibleBestPrices);
       const shown = S.showAll ? offers : offers.slice(0, 5);
       if (S.table) {
-        if (S.freeSearch) h += '<table class="tb"><thead><tr><th>کالا</th><th>فروشنده</th><th>قیمت</th><th></th></tr></thead><tbody>' + shown.map(o => `<tr><td>${U.esc(o.matchTitle || S.searchQuery)}</td><td>${U.esc(o.seller)}</td><td><b>${money(o.price, 12)}</b></td><td>${o.sellerUrl ? `<a data-offer-link="true" style="color:var(--acc)" href="${U.esc(o.sellerUrl)}" target="_blank" rel="noopener noreferrer" title="بازکردن صفحهٔ فروشنده" aria-label="بازکردن صفحهٔ فروشنده">${icon('link', 14, 'icon-sm')}</a>` : ''}</td></tr>`).join('') + '</tbody></table>';
-        else h += '<table class="tb">' + shown.map(o => { const variantUnknown = isOfferVariantUnverified(o), diff = o.availabilityStatus === 'available' && !variantUnknown && p.price ? (o.price - p.price) / p.price * 100 : null, pct = variantUnknown ? '' : matchPercent(o), tone = MATCH_SCORE_TONE[o.matchLevel] || '', stock = o.availabilityStatus === 'available' ? '' : `<span class="chip warn" title="موجودی از منبع فروش تأیید نشده">${icon('shield', 12)}نامشخص</span>`; return `<tr class="${o.price === bestPrice && o.matchLevel !== 'low' && o.availabilityStatus === 'available' && !variantUnknown ? 'best' : ''}"><td>${pct ? `<span class="chip ${tone} match-score" title="${pct}" aria-label="${pct}">${pct}</span> ` : ''}${U.esc(o.seller)} ${stock} ${offerVariantTag(o)}</td><td><b>${money(o.price, 12)}</b></td><td class="${diff != null && diff < -0.5 ? 'good' : diff > 0.5 ? 'bad' : 'muted'}">${diff == null ? '' : (diff < 0 ? '−' : diff > 0 ? '+' : '') + U.fmtPct(Math.abs(diff))}</td><td>${o.sellerUrl ? `<a data-offer-link="true" style="color:var(--acc)" href="${U.esc(o.sellerUrl)}" target="_blank" rel="noopener noreferrer" title="بازکردن صفحهٔ فروشنده" aria-label="بازکردن صفحهٔ فروشنده">${icon('link', 14, 'icon-sm')}</a>` : ''}</td></tr>`; }).join('') + '</table>';
+        if (S.freeSearch) h += '<table class="tb"><thead><tr><th>کالا</th><th>فروشنده</th><th>قیمت</th><th></th></tr></thead><tbody>' + shown.map(o => `<tr><td>${U.esc(o.matchTitle || S.searchQuery)}</td><td>${U.esc(o.seller)}</td><td><b>${money(o.price, 12)}</b></td><td>${offerActionGroup(o)}</td></tr>`).join('') + '</tbody></table>';
+        else h += '<table class="tb">' + shown.map(o => { const variantUnknown = isOfferVariantUnverified(o), diff = o.availabilityStatus === 'available' && !variantUnknown && p.price ? (o.price - p.price) / p.price * 100 : null, pct = variantUnknown ? '' : matchPercent(o), tone = MATCH_SCORE_TONE[o.matchLevel] || '', stock = o.availabilityStatus === 'available' ? '' : `<span class="chip warn" title="موجودی از منبع فروش تأیید نشده">${icon('shield', 12)}نامشخص</span>`; return `<tr class="${o.price === bestPrice && o.matchLevel !== 'low' && o.availabilityStatus === 'available' && !variantUnknown ? 'best' : ''}"><td>${pct ? `<span class="chip ${tone} match-score" title="${pct}" aria-label="${pct}">${pct}</span> ` : ''}${U.esc(o.seller)} ${stock} ${offerVariantTag(o)}</td><td><b>${money(o.price, 12)}</b></td><td class="${diff != null && diff < -0.5 ? 'good' : diff > 0.5 ? 'bad' : 'muted'}">${diff == null ? '' : (diff < 0 ? '−' : diff > 0 ? '+' : '') + U.fmtPct(Math.abs(diff))}</td><td>${offerActionGroup(o)}</td></tr>`; }).join('') + '</table>';
       }
       else for (const o of shown) {
         const variantUnknown = isOfferVariantUnverified(o);
@@ -487,15 +496,16 @@ svg text{font-family:inherit}
           ? `<div class="offer-total-cost"><span class="offer-total-cost-label">${icon('bag', 12)}جمع با ارسال</span><strong>${money(o.price + o.shippingCost, 12)}</strong></div>` : '';
         const lowPrice = !S.freeSearch && o.availabilityStatus === 'available' && !variantUnknown && comparableMedian && o.matchLevel !== 'low' && o.price <= comparableMedian * .65;
         const priceSignal = lowPrice ? `<span class="chip warn" title="${U.toFa(Math.round((1 - o.price / comparableMedian) * 100))}٪ پایین‌تر از میانهٔ قیمت‌های همسان؛ شرایط فروش و موجودی را بررسی کنید.">قیمت غیرمعمول</span>` : '';
-        const offerLink = o.sellerUrl ? `<a class="offer-link" data-offer-link="true" href="${U.esc(o.sellerUrl)}" target="_blank" rel="noopener noreferrer" title="بازکردن صفحهٔ فروشنده" aria-label="بازکردن صفحهٔ فروشنده">${icon('link')}</a>` : '';
         const productTitle = S.freeSearch ? `<div class="free-search-product-title">${U.esc(o.matchTitle || S.searchQuery)}</div>` : '';
         const bestBadge = !S.freeSearch && o.availabilityStatus === 'available' && !variantUnknown && o.price === bestPrice && o.matchLevel !== 'low' ? '<span class="chip good">ارزان‌ترین</span>' : '';
-        h += `<article class="card offer ${bestBadge ? 'best' : ''}">${productTitle}<div class="offer-top-row"><div class="offer-seller-group"><b>${U.esc(o.seller)}</b>${bestBadge}<span class="offer-diff">${dd}</span>${priceSignal}${infoTags}</div>${offerLink}</div><div class="offer-bottom-row"><div class="offer-source-score"><span class="offer-source">${icon(source?.icon || 'global', 15)}<span>${U.esc(source?.label || o.sourceId)} · ${checked}</span></span>${pct ? `<span class="chip ${tone} match-score" title="${pct}" aria-label="${pct}">${pct}</span>` : ''}${evidenceDetails}</div><strong class="offer-price">${money(o.price, 14)}</strong></div>${deliveredTotal}</article>`;
+        h += `<article class="card offer ${bestBadge ? 'best' : ''}">${productTitle}<div class="offer-top-row"><div class="offer-seller-group"><b>${U.esc(o.seller)}</b>${bestBadge}<span class="offer-diff">${dd}</span>${priceSignal}${infoTags}</div>${offerActionGroup(o)}</div><div class="offer-bottom-row"><div class="offer-source-score"><span class="offer-source">${icon(source?.icon || 'global', 15)}<span>${U.esc(source?.label || o.sourceId)} · ${checked}</span></span>${pct ? `<span class="chip ${tone} match-score" title="${pct}" aria-label="${pct}">${pct}</span>` : ''}${evidenceDetails}</div><strong class="offer-price">${money(o.price, 14)}</strong></div>${deliveredTotal}</article>`;
       }
       if (offers.length > 5) h += `<div class="btns"><button class="btn sec" data-act="toggleAll">${S.showAll ? 'نمایش کمتر' : 'نمایش همهٔ ' + U.toFa(offers.length) + ' مورد'}</button></div>`;
     } else if (!S.running && sourceErrors.length) {
       const [sourceId, sourceError] = sourceErrors[0], sourceName = Sources.registry[sourceId]?.label || sourceId;
       h += `<div class="empty-state" role="status"><span class="empty-state-icon">${icon('shield', 18)}</span><div class="empty-state-copy"><b>پاسخ قیمت‌ها دریافت نشد</b><p>${U.esc(sourceName)} خطا داد: ${U.esc(sourceError.error)}. پس از رفع محدودیت سرویس، دوباره تلاش کنید.</p></div><button class="btn sec icon-btn empty-state-action" data-act="${S.freeSearch ? 'manualSearch' : 'compare'}">${iconText('refresh', 'تلاش دوباره')}</button></div>`;
+    } else if (variantUnverifiedOffers.length) {
+      h += '<div class="empty-state" role="status"><span class="empty-state-icon">' + icon('tag', 18) + '</span><div class="empty-state-copy"><b>رنگ انتخاب‌شده تأیید نشد</b><p>نتیجه‌هایی که مدل را دارند اما رنگشان از اطلاعات فروشنده قابل‌تأیید نیست، در بخش جداگانه نگه داشته شده‌اند و با قیمت‌های هم‌رنگ مقایسه نمی‌شوند.</p></div></div>';
     } else if (rejectedOffers.length) {
       h += '<div class="empty-state" role="status"><span class="empty-state-icon">' + icon('check', 18) + '</span><div class="empty-state-copy"><b>پیشنهادهای اشتباه کنار گذاشته شدند</b><p>بازخورد شما برای همین کالا ذخیره شده است؛ از بخش بستهٔ «ردشده با بازخورد شما» می‌توانید آن را برگردانید.</p></div></div>';
     } else if (S.offers.length && sourceFilter) {
@@ -514,6 +524,13 @@ svg text{font-family:inherit}
         ? `<button class="btn sec icon-btn empty-state-action" data-act="resetSourceFilter">${iconText('refresh', 'نمایش همه')}</button>`
         : S.freeSearch ? '' : `<div class="empty-state-actions">${canBroaden ? `<button class="btn sec icon-btn" data-act="relatedSearch" ${S.running ? 'disabled' : ''}>${iconText('search', 'جست‌وجوی گسترده‌تر')}</button>` : ''}<button class="btn sec icon-btn" data-act="manual">${iconText('wallet', 'ثبت قیمت دستی')}</button></div>`;
       h += `<div class="empty-state" role="status"><span class="empty-state-icon">${icon('search', 18)}</span><div class="empty-state-copy"><b>${title}</b><p>${detail}</p></div>${action}</div>`;
+    }
+    if (variantUnverifiedOffers.length) {
+      const items = variantUnverifiedOffers.map(offer => {
+        const source = Sources.registry[offer.sourceId];
+        return '<div class="user-rejected-row"><div class="user-rejected-copy"><b>' + U.esc(offer.seller) + '</b><small>' + icon(source?.icon || 'global', 12) + ' ' + U.esc(source?.label || offer.sourceId) + ' · رنگ انتخاب‌شده تأیید نشده · ' + money(offer.price, 12) + '</small></div><span class="offer-actions">' + offerSellerLink(offer) + '</span></div>';
+      }).join('');
+      h += '<details class="card rejected-results variant-unverified-results"><summary><b>رنگ واریانت فروشنده تأیید نشده</b><small>' + U.toFa(variantUnverifiedOffers.length) + ' مورد</small></summary><p class="variant-unverified-note">این صفحهٔ فروش اطلاعات کافی برای تأیید رنگ انتخاب‌شده ندارد؛ این قیمت‌ها در ارزان‌ترین فروشنده و اختلاف قیمت لحاظ نمی‌شوند.</p><div class="user-rejected-offers">' + items + '</div></details>';
     }
     const rejectedGroups = S.freeSearch ? [] : Object.entries(srcs).filter(([id, st]) => (!sourceFilter || sourceFilter.has(id)) && st.nearMiss?.length);
     if (rejectedGroups.length) {
@@ -686,6 +703,22 @@ svg text{font-family:inherit}
       text: `${new Date(entry.t).toLocaleTimeString('en-GB')} [${entry.scope}] ${entry.msg}`
     }));
   }
+  async function copyTextToClipboard(text) {
+    try {
+      if (navigator.clipboard?.writeText) { await navigator.clipboard.writeText(text); return true; }
+    } catch {}
+    if (typeof document.execCommand !== 'function') return false;
+    const field = document.createElement('textarea');
+    field.value = text;
+    field.setAttribute('readonly', '');
+    Object.assign(field.style, { position: 'fixed', left: '-9999px', top: '0', opacity: '0' });
+    try {
+      (document.body || document.documentElement).appendChild(field);
+      field.focus(); field.select(); field.setSelectionRange(0, text.length);
+      return document.execCommand('copy');
+    } catch { return false; }
+    finally { field.remove(); }
+  }
   async function copyDiagnostics() {
     const status = $('#diagnosticsCopyStatus');
     const button = $('[data-act="copyDiagnostics"]');
@@ -696,24 +729,7 @@ svg text{font-family:inherit}
     status.classList.remove('bad');
     status.textContent = '';
     try {
-      let copied = false;
-      try {
-        if (navigator.clipboard?.writeText) {
-          await navigator.clipboard.writeText(report);
-          copied = true;
-        }
-      } catch {}
-      if (!copied && typeof document.execCommand === 'function') {
-        const field = document.createElement('textarea');
-        field.value = report;
-        field.setAttribute('readonly', '');
-        Object.assign(field.style, { position: 'fixed', left: '-9999px', top: '0', opacity: '0' });
-        (document.body || document.documentElement).appendChild(field);
-        field.focus(); field.select(); field.setSelectionRange(0, report.length);
-        copied = document.execCommand('copy');
-        field.remove();
-      }
-      if (!copied) throw new Error('Clipboard is unavailable');
+      if (!await copyTextToClipboard(report)) throw new Error('Clipboard is unavailable');
       status.textContent = 'گزارش عیب‌یابی کپی شد';
     } catch {
       status.classList.add('bad');
@@ -1039,6 +1055,31 @@ svg text{font-family:inherit}
       if (t.dataset.rm) { const p = db.products[t.dataset.rm]; if (p) p.watch = false; Store.save(); return render(); }
       const a = t.dataset.act;
       if (a === 'copyDiagnostics') return copyDiagnostics();
+      else if (a === 'copyFinanceOffer') {
+        const index = Number(t.dataset.offerIndex), offer = S.offers[index];
+        if (!Number.isInteger(index) || !offer) return;
+        const reset = () => {
+          if (!t.isConnected) return;
+          t.dataset.copyState = '';
+          t.title = 'کپی برای برنامه مالی';
+          t.setAttribute('aria-label', 'کپی پیشنهاد برای برنامه مالی');
+          t.innerHTML = icon('clipboardCopy');
+        };
+        t.disabled = true;
+        try {
+          const payload = Exporter.financeOfferJson(S.product, offer);
+          if (!await copyTextToClipboard(payload)) throw new Error('Clipboard is unavailable');
+          t.dataset.copyState = 'success'; t.title = 'اطلاعات پیشنهاد کپی شد';
+          t.setAttribute('aria-label', 'اطلاعات پیشنهاد برای برنامه مالی کپی شد'); t.innerHTML = icon('check');
+        } catch {
+          t.dataset.copyState = 'error'; t.title = 'کپی انجام نشد؛ دوباره تلاش کنید';
+          t.setAttribute('aria-label', 'کپی اطلاعات پیشنهاد انجام نشد'); t.innerHTML = icon('close');
+        } finally {
+          t.disabled = false;
+          setTimeout(reset, 1800);
+        }
+        return;
+      }
       else if (a === 'matchFeedback' || a === 'restoreMatchFeedback') {
         const index = Number(t.dataset.offerIndex), offer = S.offers[index];
         if (!Number.isInteger(index) || !offer) return;
