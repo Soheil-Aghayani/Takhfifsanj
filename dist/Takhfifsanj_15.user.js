@@ -288,6 +288,13 @@ const Net = (() => {
       const r = await fetch(url, { method: String(method || 'GET').toUpperCase(), ...(body == null ? {} : { body }), credentials: 'include', headers: { Accept: accept, ...headers }, ...(referer ? { referrer: referer, referrerPolicy: 'unsafe-url' } : {}), signal: ctl && ctl.signal });
       if (!r.ok) { const e = new Error('HTTP ' + r.status); e.status = r.status; throw e; }
       return await r.text();
+    } catch (error) {
+      if (ctl?.signal.aborted) {
+        const timeoutError = new Error(`timeout after ${timeout}ms`);
+        timeoutError.name = 'TimeoutError';
+        throw timeoutError;
+      }
+      throw error;
     } finally { if (tm) clearTimeout(tm); }
   }
   async function request(url, opts = {}) {
@@ -1518,6 +1525,11 @@ const Sources = (() => {
       return url.protocol === 'https:' && url.hostname === 'click.emalls.ir' ? url.href : '';
     } catch { return ''; }
   }
+  function emallsErrorText(error) {
+    const message = String(error?.message || error || '');
+    return /timeout|aborted|aborterror|signal is aborted/i.test(message)
+      ? 'مهلت پاسخ ایمالز به پایان رسید' : message;
+  }
   function excludedBasalamProduct(row, url) {
     const id = String(row?.id || '');
     return id === '25406964' || isExcludedTorobSellerPage(url);
@@ -1573,17 +1585,34 @@ const Sources = (() => {
     id: 'emalls', label: 'ایمالز', icon: 'emalls', kind: 'offers', implemented: true, hosts: ['emalls.ir'],
     note: 'جست‌وجوی زندهٔ ایمالز؛ تطبیق برند و مدل پیش از نمایش قیمت',
     async search(q) {
-      if (typeof DOMParser === 'function') {
-        const url = 'https://emalls.ir/' + encodeURIComponent('لیست-قیمت~skey~') + encodeURIComponent(q);
-        const html = await Net.request(url, { accept: 'text/html,application/xhtml+xml', referer: EMALLS_REF, timeout: 18000, anonymous: true });
-        return parseEmallsSearchPage(html);
-      }
-      // The background service worker has no DOMParser; keep its legacy JSON path available there.
       const body = new URLSearchParams({ findstr: q, entekhab: 'listitemv2', pagenum: '1' });
-      const result = await Net.json('https://emalls.ir/swservice/site_search', { method: 'POST', body: body.toString(), referer: EMALLS_REF, timeout: 18000, anonymous: true,
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8', 'X-Requested-With': 'XMLHttpRequest' } });
-      const legacyRows = Array.isArray(result?.lstsearchresualt) ? result.lstsearchresualt : [];
-      return { rows: legacyRows.map(row => ({ ...row, buyLink: reverseEmallsLink(row?.buyLink), dataSource: 'emalls:site_search/listitemv2' })), productCount: legacyRows.length };
+      let apiError = '';
+      try {
+        const result = await Net.json('https://emalls.ir/swservice/site_search', { method: 'POST', body: body.toString(), referer: EMALLS_REF, timeout: 10000, anonymous: true,
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8', 'X-Requested-With': 'XMLHttpRequest' } });
+        const legacyRows = Array.isArray(result?.lstsearchresualt) ? result.lstsearchresualt : [];
+        const rows = legacyRows.map(row => ({ ...row, buyTitle: String(row?.buyTitle || '').replace(/^خرید[\s\u200c]*از\s*/u, '').trim(), buyLink: reverseEmallsLink(row?.buyLink), dataSource: 'emalls:site_search/listitemv2' }))
+          .filter(row => row.title && parsePrice(row.price) && row.buyTitle && row.buyLink);
+        if (rows.length) return { rows, productCount: legacyRows.length };
+        Log.info('emalls', 'جست‌وجوی مستقیم نتیجهٔ قابل‌استفاده نداشت؛ بررسی صفحهٔ عمومی');
+      } catch (error) {
+        apiError = emallsErrorText(error);
+        Log.warn('emalls', `جست‌وجوی مستقیم ناموفق بود: ${apiError}؛ بررسی صفحهٔ عمومی`);
+      }
+      if (typeof DOMParser !== 'function') {
+        if (apiError) throw new Error(apiError);
+        return { rows: [], productCount: 0 };
+      }
+      try {
+        const url = 'https://emalls.ir/' + encodeURIComponent('لیست-قیمت~skey~') + encodeURIComponent(q);
+        const html = await Net.request(url, { accept: 'text/html,application/xhtml+xml', referer: EMALLS_REF, timeout: 12000, anonymous: true });
+        const result = parseEmallsSearchPage(html);
+        if (result.rows.length || !apiError) return result;
+        throw new Error('صفحهٔ عمومی هم پیشنهاد قابل‌استفاده نداشت');
+      } catch (error) {
+        const pageError = emallsErrorText(error);
+        throw new Error(apiError ? `جست‌وجوی API: ${apiError}؛ صفحهٔ عمومی: ${pageError}` : pageError);
+      }
     },
     async fetch(prod, { query, freeSearch = false } = {}) {
       const tried = [], offers = [], nearMiss = [], failures = []; let rejected = 0;
@@ -1592,8 +1621,10 @@ const Sources = (() => {
         let result;
         try { result = await emalls.search(q); }
         catch (e) {
-          failures.push(e.message);
-          Log.warn('emalls', `عبارت «${q}» ناموفق بود: ${e.message}`);
+          const error = emallsErrorText(e);
+          failures.push(error);
+          Log.warn('emalls', `عبارت «${q}» ناموفق بود: ${error}`);
+          if (/مهلت پاسخ ایمالز|timeout|aborted/i.test(error)) break;
           continue;
         }
         const rows = Array.isArray(result?.rows) ? result.rows : [];
@@ -1604,6 +1635,7 @@ const Sources = (() => {
           const offer = mapMarketOffer(prod, row, { sourceId: 'emalls', title: name, price: row?.price, seller, sellerUrl: link, allowedHosts: ['emalls.ir', 'click.emalls.ir'], dataSource: row?.dataSource || 'emalls:public-search-page', dedupeSellerKey: Extract.matchKnownSite(seller) || 'emalls:' + U.normalize(seller), exclude: item => item?.agahi || item?.used === true, freeSearch, query });
           if (offer) offers.push(offer); else { rejected++; if (!freeSearch && name && nearMiss.length < 3) nearMiss.push({ title: name, reason: marketMatchReason(prod, name) }); }
         }
+        if (offers.length) break;
       }
       const error = tried.length && failures.length === tried.length ? failures.join('؛ ') : '';
       const note = failures.length
@@ -2502,7 +2534,7 @@ const Exporter = (() => {
     for (const x of (p?.local || [])) rows.push([key, p?.title || '', new Date(x.t).toISOString(), x.p, 'local', x.src || 'local']);
     return rows.map(r => r.map(q).join(',')).join('\n');
   }
-  const jsonAll = extra => JSON.stringify({ app: 'تخفیف‌سنج 15.2.63', exportedAt: new Date().toISOString(), db: Store.get(), ...extra }, null, 2);
+  const jsonAll = extra => JSON.stringify({ app: 'تخفیف‌سنج 15.2.64', exportedAt: new Date().toISOString(), db: Store.get(), ...extra }, null, 2);
   function matchFeedbackJson() {
     const seen = new Set(), samples = (Array.isArray(Store.get().matchFeedback) ? Store.get().matchFeedback : [])
       .filter(item => item && (item.verdict === 'correct' || item.verdict === 'wrong'))
@@ -2602,10 +2634,11 @@ const UI = (() => {
 .icon{display:inline-block;width:16px;height:16px;flex:0 0 auto;vertical-align:middle}.icon-sm{width:14px;height:14px}
 .brand-logo{object-fit:contain;border-radius:4px;background:#fff}
 #pill:hover{filter:brightness(1.1)}
-#panel{position:relative;display:none;width:min(420px,calc(100vw - 20px));height:min(78vh,700px);max-height:min(78vh,700px);flex-direction:column;background:var(--panel);border:1px solid var(--line);border-radius:18px;box-shadow:var(--shadow);overflow:hidden}
+#panel{position:relative;display:none;width:min(420px,calc(100vw - 20px));height:min(62vh,560px);max-height:min(62vh,560px);min-height:min(320px,62vh,calc(100vh - 16px));flex-direction:column;background:var(--panel);border:1px solid var(--line);border-radius:18px;box-shadow:var(--shadow);overflow:hidden}
 #panel.open{display:flex}
 #panel.wide{width:min(560px,calc(100vw - 20px))}
-@supports (height:1dvh){#panel{height:min(78dvh,700px);max-height:min(78dvh,700px)}}
+@supports (height:1dvh){#panel{height:min(62dvh,560px);max-height:min(62dvh,560px);min-height:min(320px,62dvh,calc(100dvh - 16px))}}
+@media(max-width:560px){#panel.wide{width:min(420px,calc(100vw - 16px))}}
 header,.hero{flex-shrink:0}
 .tb{width:100%;border-collapse:collapse;font-size:12px}.tb td{padding:5px 3px;border-bottom:1px solid var(--line);vertical-align:middle}.tb th{padding:4px 3px;color:var(--mut);font-size:10px;font-weight:600;text-align:right;border-bottom:1px solid var(--line)}.tb tr.best td{background:rgba(52,211,153,.08)}.dot{width:8px;height:8px;border-radius:50%;display:inline-block;margin-left:4px}.dot.high{background:var(--acc2)}.dot.medium{background:var(--warn)}.dot.low{background:var(--bad)}
 input[type=text]{min-width:0}#q{flex:1}
@@ -3821,7 +3854,7 @@ const Main = (() => {
     };
     const run = () => { try { check(); } catch (e) { Log.error('main', e.message); } };
     setTimeout(run, 600); setInterval(run, 1500);
-    Log.info('main', 'تخفیف‌سنج 15.2.63 آماده شد');
+    Log.info('main', 'تخفیف‌سنج 15.2.64 آماده شد');
   }
   return { init };
 })();

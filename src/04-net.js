@@ -35,6 +35,13 @@ const Net = (() => {
       const r = await fetch(url, { method: String(method || 'GET').toUpperCase(), ...(body == null ? {} : { body }), credentials: 'include', headers: { Accept: accept, ...headers }, ...(referer ? { referrer: referer, referrerPolicy: 'unsafe-url' } : {}), signal: ctl && ctl.signal });
       if (!r.ok) { const e = new Error('HTTP ' + r.status); e.status = r.status; throw e; }
       return await r.text();
+    } catch (error) {
+      if (ctl?.signal.aborted) {
+        const timeoutError = new Error(`timeout after ${timeout}ms`);
+        timeoutError.name = 'TimeoutError';
+        throw timeoutError;
+      }
+      throw error;
     } finally { if (tm) clearTimeout(tm); }
   }
   async function request(url, opts = {}) {

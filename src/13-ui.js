@@ -12,10 +12,11 @@ const UI = (() => {
 .icon{display:inline-block;width:16px;height:16px;flex:0 0 auto;vertical-align:middle}.icon-sm{width:14px;height:14px}
 .brand-logo{object-fit:contain;border-radius:4px;background:#fff}
 #pill:hover{filter:brightness(1.1)}
-#panel{position:relative;display:none;width:min(420px,calc(100vw - 20px));height:min(78vh,700px);max-height:min(78vh,700px);flex-direction:column;background:var(--panel);border:1px solid var(--line);border-radius:18px;box-shadow:var(--shadow);overflow:hidden}
+#panel{position:relative;display:none;width:min(420px,calc(100vw - 20px));height:min(62vh,560px);max-height:min(62vh,560px);min-height:min(320px,62vh,calc(100vh - 16px));flex-direction:column;background:var(--panel);border:1px solid var(--line);border-radius:18px;box-shadow:var(--shadow);overflow:hidden}
 #panel.open{display:flex}
 #panel.wide{width:min(560px,calc(100vw - 20px))}
-@supports (height:1dvh){#panel{height:min(78dvh,700px);max-height:min(78dvh,700px)}}
+@supports (height:1dvh){#panel{height:min(62dvh,560px);max-height:min(62dvh,560px);min-height:min(320px,62dvh,calc(100dvh - 16px))}}
+@media(max-width:560px){#panel.wide{width:min(420px,calc(100vw - 16px))}}
 header,.hero{flex-shrink:0}
 .tb{width:100%;border-collapse:collapse;font-size:12px}.tb td{padding:5px 3px;border-bottom:1px solid var(--line);vertical-align:middle}.tb th{padding:4px 3px;color:var(--mut);font-size:10px;font-weight:600;text-align:right;border-bottom:1px solid var(--line)}.tb tr.best td{background:rgba(52,211,153,.08)}.dot{width:8px;height:8px;border-radius:50%;display:inline-block;margin-left:4px}.dot.high{background:var(--acc2)}.dot.medium{background:var(--warn)}.dot.low{background:var(--bad)}
 input[type=text]{min-width:0}#q{flex:1}

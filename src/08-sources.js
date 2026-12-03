@@ -532,6 +532,11 @@ const Sources = (() => {
       return url.protocol === 'https:' && url.hostname === 'click.emalls.ir' ? url.href : '';
     } catch { return ''; }
   }
+  function emallsErrorText(error) {
+    const message = String(error?.message || error || '');
+    return /timeout|aborted|aborterror|signal is aborted/i.test(message)
+      ? 'مهلت پاسخ ایمالز به پایان رسید' : message;
+  }
   function excludedBasalamProduct(row, url) {
     const id = String(row?.id || '');
     return id === '25406964' || isExcludedTorobSellerPage(url);
@@ -587,17 +592,34 @@ const Sources = (() => {
     id: 'emalls', label: 'ایمالز', icon: 'emalls', kind: 'offers', implemented: true, hosts: ['emalls.ir'],
     note: 'جست‌وجوی زندهٔ ایمالز؛ تطبیق برند و مدل پیش از نمایش قیمت',
     async search(q) {
-      if (typeof DOMParser === 'function') {
-        const url = 'https://emalls.ir/' + encodeURIComponent('لیست-قیمت~skey~') + encodeURIComponent(q);
-        const html = await Net.request(url, { accept: 'text/html,application/xhtml+xml', referer: EMALLS_REF, timeout: 18000, anonymous: true });
-        return parseEmallsSearchPage(html);
-      }
-      // The background service worker has no DOMParser; keep its legacy JSON path available there.
       const body = new URLSearchParams({ findstr: q, entekhab: 'listitemv2', pagenum: '1' });
-      const result = await Net.json('https://emalls.ir/swservice/site_search', { method: 'POST', body: body.toString(), referer: EMALLS_REF, timeout: 18000, anonymous: true,
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8', 'X-Requested-With': 'XMLHttpRequest' } });
-      const legacyRows = Array.isArray(result?.lstsearchresualt) ? result.lstsearchresualt : [];
-      return { rows: legacyRows.map(row => ({ ...row, buyLink: reverseEmallsLink(row?.buyLink), dataSource: 'emalls:site_search/listitemv2' })), productCount: legacyRows.length };
+      let apiError = '';
+      try {
+        const result = await Net.json('https://emalls.ir/swservice/site_search', { method: 'POST', body: body.toString(), referer: EMALLS_REF, timeout: 10000, anonymous: true,
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8', 'X-Requested-With': 'XMLHttpRequest' } });
+        const legacyRows = Array.isArray(result?.lstsearchresualt) ? result.lstsearchresualt : [];
+        const rows = legacyRows.map(row => ({ ...row, buyTitle: String(row?.buyTitle || '').replace(/^خرید[\s\u200c]*از\s*/u, '').trim(), buyLink: reverseEmallsLink(row?.buyLink), dataSource: 'emalls:site_search/listitemv2' }))
+          .filter(row => row.title && parsePrice(row.price) && row.buyTitle && row.buyLink);
+        if (rows.length) return { rows, productCount: legacyRows.length };
+        Log.info('emalls', 'جست‌وجوی مستقیم نتیجهٔ قابل‌استفاده نداشت؛ بررسی صفحهٔ عمومی');
+      } catch (error) {
+        apiError = emallsErrorText(error);
+        Log.warn('emalls', `جست‌وجوی مستقیم ناموفق بود: ${apiError}؛ بررسی صفحهٔ عمومی`);
+      }
+      if (typeof DOMParser !== 'function') {
+        if (apiError) throw new Error(apiError);
+        return { rows: [], productCount: 0 };
+      }
+      try {
+        const url = 'https://emalls.ir/' + encodeURIComponent('لیست-قیمت~skey~') + encodeURIComponent(q);
+        const html = await Net.request(url, { accept: 'text/html,application/xhtml+xml', referer: EMALLS_REF, timeout: 12000, anonymous: true });
+        const result = parseEmallsSearchPage(html);
+        if (result.rows.length || !apiError) return result;
+        throw new Error('صفحهٔ عمومی هم پیشنهاد قابل‌استفاده نداشت');
+      } catch (error) {
+        const pageError = emallsErrorText(error);
+        throw new Error(apiError ? `جست‌وجوی API: ${apiError}؛ صفحهٔ عمومی: ${pageError}` : pageError);
+      }
     },
     async fetch(prod, { query, freeSearch = false } = {}) {
       const tried = [], offers = [], nearMiss = [], failures = []; let rejected = 0;
@@ -606,8 +628,10 @@ const Sources = (() => {
         let result;
         try { result = await emalls.search(q); }
         catch (e) {
-          failures.push(e.message);
-          Log.warn('emalls', `عبارت «${q}» ناموفق بود: ${e.message}`);
+          const error = emallsErrorText(e);
+          failures.push(error);
+          Log.warn('emalls', `عبارت «${q}» ناموفق بود: ${error}`);
+          if (/مهلت پاسخ ایمالز|timeout|aborted/i.test(error)) break;
           continue;
         }
         const rows = Array.isArray(result?.rows) ? result.rows : [];
@@ -618,6 +642,7 @@ const Sources = (() => {
           const offer = mapMarketOffer(prod, row, { sourceId: 'emalls', title: name, price: row?.price, seller, sellerUrl: link, allowedHosts: ['emalls.ir', 'click.emalls.ir'], dataSource: row?.dataSource || 'emalls:public-search-page', dedupeSellerKey: Extract.matchKnownSite(seller) || 'emalls:' + U.normalize(seller), exclude: item => item?.agahi || item?.used === true, freeSearch, query });
           if (offer) offers.push(offer); else { rejected++; if (!freeSearch && name && nearMiss.length < 3) nearMiss.push({ title: name, reason: marketMatchReason(prod, name) }); }
         }
+        if (offers.length) break;
       }
       const error = tried.length && failures.length === tried.length ? failures.join('؛ ') : '';
       const note = failures.length

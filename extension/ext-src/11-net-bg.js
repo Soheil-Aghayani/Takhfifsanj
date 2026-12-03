@@ -16,6 +16,13 @@ const Net = (() => {
         throw e;
       }
       return await r.text();
+    } catch (error) {
+      if (ctl.signal.aborted) {
+        const timeoutError = new Error(`timeout after ${timeout}ms`);
+        timeoutError.name = 'TimeoutError';
+        throw timeoutError;
+      }
+      throw error;
     } finally { clearTimeout(tm); }
   }
   async function torobCooldownError() {
