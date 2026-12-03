@@ -15,16 +15,22 @@ const Main = (() => {
         } catch (error) { sendResponse({ error: error.message || 'خواندن محصول ناموفق بود.' }); }
       }
     });
-    let lastHref = '', refreshTimer = null;
+    let lastHref = '', refreshTimer = null, refreshDelay = Infinity, refreshHref = '';
     const cancelRefresh = () => { if (refreshTimer !== null) { clearTimeout(refreshTimer); refreshTimer = null; } };
-    const scheduleRefresh = href => {
+    const scheduleRefresh = (href, delay = 1200) => {
+      if (refreshTimer !== null && refreshHref === href && refreshDelay <= delay) return;
       cancelRefresh();
+      refreshHref = href; refreshDelay = delay;
       refreshTimer = setTimeout(() => {
-        refreshTimer = null;
+        refreshTimer = null; refreshDelay = Infinity; refreshHref = '';
         const should = !Store.get().settings.productPageOnly || Extract.looksLikeProductPage();
         if (location.href === href && should && document.getElementById(UI.HOST_ID)) App.refreshProduct();
-      }, 1200);
+      }, delay);
     };
+    const productId = href => String(href || '').match(/dkp-(\d+)/i)?.[1] || '';
+    Extract.watchVariantSelection(({ sameProduct }) => {
+      if (document.getElementById(UI.HOST_ID)) scheduleRefresh(location.href, sameProduct ? 450 : 1200);
+    });
     const check = () => {
       const should = !Store.get().settings.productPageOnly || Extract.looksLikeProductPage();
       const mounted = !!document.getElementById(UI.HOST_ID);
@@ -32,14 +38,16 @@ const Main = (() => {
       if (justMounted) UI.mount();
       if (!should && mounted) { UI.unmount(); cancelRefresh(); }
       const href = location.href, changed = href !== lastHref;
+      const previousHref = lastHref;
       if (changed) lastHref = href;
       if (should && (changed || justMounted)) {
-        scheduleRefresh(href);
+        const sameProductRoute = !!productId(previousHref) && productId(previousHref) === productId(href);
+        scheduleRefresh(href, sameProductRoute ? 450 : 1200);
       } else if (!should && changed) cancelRefresh();
     };
     const run = () => { try { check(); } catch (e) { Log.error('main', e.message); } };
     setTimeout(run, 600); setInterval(run, 1500);
-    Log.info('main', 'GHAFEL PRO (Extension) آماده شد' + (CreditGuard.isOk() ? '' : ' — هشدار: اعتبار سازنده تغییر کرده است'));
+    Log.info('main', 'GHAFEL PRO 15.2.59 (Extension) آماده شد' + (CreditGuard.isOk() ? '' : ' — هشدار: اعتبار سازنده تغییر کرده است'));
   };
   return { init };
 })();

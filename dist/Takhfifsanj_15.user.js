@@ -614,12 +614,30 @@ const Extract = (() => {
     return null;
   }
 
-  function selectedColor() {
-    const m = U.digits(document.body.innerText || '').match(/رنگ\s*[:：]\s*([^\n\r]{1,30})/); return m ? m[1].trim() : '';
+  function selectedColor(root = document) {
+    const variantPanel = root.querySelector?.('[data-testid="pdp-variant"]');
+    const text = variantPanel
+      ? (variantPanel.innerText || variantPanel.textContent || '')
+      : (root.body?.innerText || root.documentElement?.innerText || root.innerText || '');
+    const m = U.digits(text).match(/رنگ\s*[:：]\s*([^\n\r]{1,30})/); return m ? m[1].trim() : '';
   }
   function digikalaIds() {
     const m = location.pathname.match(/dkp-(\d+)/i); const v = new URLSearchParams(location.search).get('variant_id');
     return m ? { pid: m[1], variantId: v || '' } : null;
+  }
+  function selectionSignature() {
+    const ids = digikalaIds();
+    return ids ? `${ids.pid}|${ids.variantId}|${U.compact(selectedColor())}` : '';
+  }
+  function watchVariantSelection(callback, intervalMs = 450) {
+    let previous = selectionSignature();
+    const timer = setInterval(() => {
+      const current = selectionSignature();
+      if (!current || current === previous) return;
+      const prior = previous; previous = current;
+      callback({ current, previous: prior, sameProduct: !!prior && prior.split('|')[0] === current.split('|')[0] });
+    }, Math.max(250, intervalMs));
+    return () => clearInterval(timer);
   }
 
   // Main entry: returns Model.product-compatible plain data.
@@ -665,7 +683,7 @@ const Extract = (() => {
     if (jsonLd(document)) return true;
     return !!([...document.querySelectorAll('button')].some(b => /افزودن به سبد/.test(b.textContent || '')) && document.querySelector('h1'));
   }
-  return { KNOWN, isStoreName, matchKnownSite, cleanTitle, coreTitle, jsonLd, reconcileJsonLd, product, looksLikeProductPage, digikalaIds, selectedColor, buyBarPrice, claimedOldPrice };
+  return { KNOWN, isStoreName, matchKnownSite, cleanTitle, coreTitle, jsonLd, reconcileJsonLd, product, looksLikeProductPage, digikalaIds, selectedColor, selectionSignature, watchVariantSelection, buyBarPrice, claimedOldPrice };
 })();
 
 
@@ -1873,10 +1891,13 @@ const App = (() => {
     chart: null, chartError: '', chartLoading: false, chartFromCache: false, chartFetchedAt: 0, chartStale: false, historyNotice: '', variantIdx: 0, variantExact: false, variantManual: false,
     range: 90, tab: 'compare', running: false, sort: 'price', banner: '', freeSearch: false, searchQuery: '', searchMode: 'product',
     pageComparisonProducts: [], pageComparisonSelected: [], pageComparisonLoading: false, pageComparisonError: '',
-    dkFetching: false, dkTs: 0, dkPromise: null, dkProductId: '', historyCooldownUntil: 0, historyCooldownNote: ''
+    dkFetching: false, dkTs: 0, dkPromise: null, dkProductId: '', compareGeneration: 0, compareAfterVariantChange: false,
+    historyCooldownUntil: 0, historyCooldownNote: ''
   };
   const subs = new Set(); const emit = () => subs.forEach(f => { try { f(state); } catch (e) { Log.error('ui', e.message); } });
   const on = f => subs.add(f);
+  let variantCompareTimer = null;
+  const TRUSTED_PAGE_PRICE = /JSON-LD|نوار خرید|متای صفحه|data-testid|دستی/;
 
   function applyDigikalaMatchMetadata(product, data) {
     if (!product || !data) return;
@@ -1890,10 +1911,53 @@ const App = (() => {
   function comparisonKey(product) {
     const host = String(product?.host || '').toLowerCase().replace(/^www\./, '');
     const url = (() => { try { return new URL(product?.url || ''); } catch { return null; } })();
-    const variant = String(product?.variantId || url?.searchParams.get('variant_id') || U.normalize(product?.variantTitle || ''));
+    const pageColor = host.endsWith('digikala.com') ? (product?.color || product?.variantTitle || '') : '';
+    const variant = pageColor ? `color:${U.compact(pageColor)}` : String(product?.variantId || url?.searchParams.get('variant_id') || U.normalize(product?.variantTitle || ''));
     const route = product?.id || url?.pathname || '';
     const optionParams = url ? [...url.searchParams.entries()].filter(([key]) => /^(?:variant_id|attribute_pa_[a-z0-9_-]+|color|size|sku)$/i.test(key)).sort(([a], [b]) => a.localeCompare(b)) : [];
     return `${host}:${route}|variant:${variant}|options:${optionParams.map(([key, value]) => `${key}=${value}`).join('&')}`;
+  }
+  function pickDigikalaVariant(data, color, variantId) {
+    const variants = Array.isArray(data?.variants) ? data.variants : [];
+    const byId = variants.find(item => String(item.variantId) === String(variantId || '')) || null;
+    const wanted = U.compact(color || '');
+    if (!wanted) return byId || data?.chosen || null;
+    const sameColor = variants.filter(item => U.compact(item.title || '') === wanted);
+    if (sameColor.length === 1) return sameColor[0];
+    if (byId && U.compact(byId.title || '').includes(wanted)) return byId;
+    const containingColor = variants.filter(item => U.compact(item.title || '').includes(wanted));
+    return containingColor.length === 1 ? containingColor[0] : null;
+  }
+  function applyDigikalaVariant(product, variant) {
+    if (!product || !variant) return;
+    product.variantId = String(variant.variantId || product.variantId || '');
+    product.variantTitle = variant.title || product.color || product.variantTitle || '';
+    product.seller = variant.seller || product.seller;
+    product.warranty = variant.warranty || product.warranty;
+    if (!product.oldPrice && variant.rrp) product.oldPrice = variant.rrp;
+    if (!product.price) { product.price = variant.price; product.priceSource = 'API دیجی‌کالا (واریانت دقیق)'; }
+    else if (variant.price && Math.abs(product.price - variant.price) / variant.price > 0.02) {
+      Log.warn('price', `اختلاف قیمت صفحه (${product.price}) و API (${variant.price})`);
+      product.priceNote = 'قیمت صفحه با API دیجی‌کالا اختلاف دارد';
+    }
+  }
+  function queueVariantCompare(key) {
+    if (state.running) { state.compareAfterVariantChange = true; return; }
+    if (variantCompareTimer !== null) clearTimeout(variantCompareTimer);
+    variantCompareTimer = setTimeout(() => {
+      variantCompareTimer = null;
+      if (state.running) { state.compareAfterVariantChange = true; return; }
+      if (state.product && comparisonKey(state.product) === key) runCompare({ automaticVariantRefresh: true }).catch(error => Log.error('compare', error.message));
+    }, 350);
+  }
+  function finishInvalidatedCompare() {
+    state.running = false;
+    const rerun = state.compareAfterVariantChange;
+    state.compareAfterVariantChange = false; state.offers = []; state.sources = {};
+    if (rerun && state.product && !state.freeSearch) {
+      state.banner = `در حال به‌روزرسانی قیمت‌های رنگ «${state.product.color || state.product.variantTitle || ''}»…`;
+      emit(); queueVariantCompare(comparisonKey(state.product));
+    } else emit();
   }
   function comparisonSnapshot(product, extra = {}) {
     if (!product?.title || !product?.url) return null;
@@ -1951,14 +2015,43 @@ const App = (() => {
     const prev = state.product;
     const p = Model.product({ ...x, key: '', priceTs: Date.now() });
     p.key = keyFor(p);
-    // keep a manual price if extraction failed
-    if (!p.price && prev && prev.key === p.key && prev.priceSource === 'دستی') { p.price = prev.price; p.priceSource = 'دستی'; }
-    if (state.key && state.key !== p.key) { state.offers = []; state.sources = {}; state.chart = null; state.chartError = ''; state.chartFromCache = false; state.chartFetchedAt = 0; state.chartStale = false; state.historyNotice = ''; state.dk = null; state.dkTs = 0; state.dkPromise = null; state.dkProductId = ''; state.dkFetching = false; state.variantIdx = 0; state.variantExact = false; state.variantManual = false; }
+    const sameProduct = !!prev && prev.key === p.key;
+    p.color = String(x.color || '').trim();
+    if (sameProduct && !p.color) {
+      p.color = prev.color || '';
+      if (!x.variantId) p.variantTitle = prev.variantTitle || p.color;
+      if (!x.variantId) p.variantId = prev.variantId || '';
+    }
+    if (p.host.endsWith('digikala.com') && p.color) p.variantTitle = p.color;
+    if (p.host.endsWith('digikala.com') && state.dk && state.dkProductId === String(p.id)) {
+      const selected = pickDigikalaVariant(state.dk, p.color || p.variantTitle, p.variantId);
+      state.dk = { ...state.dk, chosen: selected, exact: !!selected };
+      if (selected) applyDigikalaVariant(p, selected);
+      else if (p.color) p.variantId = '';
+    } else if (p.host.endsWith('digikala.com') && sameProduct && p.color && U.compact(prev.color || prev.variantTitle || '') !== U.compact(p.color)) {
+      p.variantId = '';
+    }
+    const previousComparisonKey = sameProduct ? comparisonKey(prev) : '';
+    const nextComparisonKey = comparisonKey(p);
+    const variantChanged = sameProduct && previousComparisonKey !== nextComparisonKey;
+    const hadComparison = !state.freeSearch && (state.offers.length > 0 || Object.keys(state.sources).length > 0);
+    // A manually entered price belongs to the old color; do not carry it to another variant.
+    if (!p.price && sameProduct && !variantChanged && prev.priceSource === 'دستی') { p.price = prev.price; p.priceSource = 'دستی'; }
+    if (state.key && state.key !== p.key) {
+      state.compareGeneration++; state.compareAfterVariantChange = false;
+      state.offers = []; state.sources = {}; state.chart = null; state.chartError = ''; state.chartFromCache = false; state.chartFetchedAt = 0; state.chartStale = false; state.historyNotice = ''; state.dk = null; state.dkTs = 0; state.dkPromise = null; state.dkProductId = ''; state.dkFetching = false; state.variantIdx = 0; state.variantExact = false; state.variantManual = false;
+    }
+    if (variantChanged && !state.freeSearch) {
+      state.compareGeneration++;
+      state.offers = []; state.sources = {}; state.variantIdx = 0; state.variantExact = false; state.variantManual = false;
+      state.banner = `رنگ «${p.color || p.variantTitle}» انتخاب شد؛ قیمت‌های قبلی کنار گذاشته شدند.`;
+      if (state.chart) selectHistoryVariant(p, p.color || p.variantTitle);
+      if (state.running) state.compareAfterVariantChange = true;
+    }
     state.product = p; state.key = p.key;
-    const rec = Store.touchProduct(p.key, { host: p.host, pid: p.id, title: p.title || '', url: p.url, variantTitle: x.color || '', variantId: p.variantId });
+    const rec = Store.touchProduct(p.key, { host: p.host, pid: p.id, title: p.title || '', url: p.url, variantTitle: p.variantTitle || p.color || '', variantId: p.variantId });
     // Only trustworthy readings enter local history (page still loading / weak heuristics would pollute it).
-    const TRUSTED = /JSON-LD|نوار خرید|متای صفحه|data-testid|دستی/;
-    if (p.price && p.title && TRUSTED.test(p.priceSource || '')) { if (Store.recordLocal(rec, p.price, 'page:' + p.priceSource, Date.now(), p.variantId)) Log.info('store', 'نقطهٔ محلی ثبت شد'); }
+    if (p.price && p.title && TRUSTED_PAGE_PRICE.test(p.priceSource || '') && !(p.host.endsWith('digikala.com') && p.color && !p.variantId)) { if (Store.recordLocal(rec, p.price, 'page:' + p.priceSource, Date.now(), p.variantId)) Log.info('store', 'نقطهٔ محلی ثبت شد'); }
     else if (p.price) Log.info('store', 'قیمت برای تاریخچهٔ محلی ثبت نشد (منبع ضعیف یا نام خالی)');
     Store.save(); emit();
     // Guard against overlapping refreshProduct() calls racing to fetch the SAME in-flight Digikala product:
@@ -1974,6 +2067,7 @@ const App = (() => {
       };
       pending.then(clearPending, clearPending);
     }
+    if (variantChanged && !state.freeSearch && hadComparison) queueVariantCompare(nextComparisonKey);
     return p;
   }
 
@@ -1981,20 +2075,25 @@ const App = (() => {
     try {
       const d = await Sources.dk.product(p.id, p.variantId);
       if (state.product?.key !== p.key || state.dkProductId !== String(p.id)) return;
-      state.dk = d;
+      const current = state.product;
+      const selected = pickDigikalaVariant(d, current.color || current.variantTitle || color, current.variantId);
+      state.dk = d ? { ...d, chosen: selected, exact: !!selected } : null;
       if (d) {
-        applyDigikalaMatchMetadata(p, d);
-        if (state.product !== p) applyDigikalaMatchMetadata(state.product, d);
+        applyDigikalaMatchMetadata(current, d);
+        if (current !== p) applyDigikalaMatchMetadata(p, d);
       }
-      if (d && d.chosen) {
-        p.seller = d.chosen.seller; p.warranty = d.chosen.warranty; p.variantTitle = d.chosen.title;
-        if (!p.oldPrice && d.chosen.rrp) p.oldPrice = d.chosen.rrp;
-        if (!p.price) { p.price = d.chosen.price; p.priceSource = 'API دیجی‌کالا (واریانت دقیق)'; }
-        else if (Math.abs(p.price - d.chosen.price) / d.chosen.price > 0.02) { Log.warn('price', `اختلاف قیمت صفحه (${p.price}) و API (${d.chosen.price})`); p.priceNote = 'قیمت صفحه با API دیجی‌کالا اختلاف دارد'; }
-      } else if (d && !p.price && d.variants.length) { p.price = d.variants[0].price; p.priceSource = 'API دیجی‌کالا (ارزان‌ترین واریانت؛ واریانت دقیق نامشخص)'; }
+      if (selected) {
+        applyDigikalaVariant(current, selected);
+        if (current !== p) applyDigikalaVariant(p, selected);
+        const rec = Store.touchProduct(current.key, { variantTitle: current.variantTitle, variantId: current.variantId });
+        if (current.price && current.title && TRUSTED_PAGE_PRICE.test(current.priceSource || '')) Store.recordLocal(rec, current.price, 'page:' + current.priceSource, Date.now(), current.variantId);
+        Store.save();
+      } else if (d && !current.price && d.variants.length && !current.color) {
+        current.price = d.variants[0].price; current.priceSource = 'API دیجی‌کالا (ارزان‌ترین واریانت؛ واریانت دقیق نامشخص)';
+      }
       emit();
     } catch (e) { Log.warn('dk-product', e.message); }
-    if (!state.chart) loadHistory(color); // loadHistory checks the persisted cache and shared cooldown before making a request
+    if (!state.chart) loadHistory(state.product?.color || state.product?.variantTitle || color); // loadHistory checks the persisted cache and shared cooldown before making a request
   }
 
   const HISTORY_CACHE_TTL = 6 * 60 * 60 * 1000;
@@ -2059,6 +2158,8 @@ const App = (() => {
   async function runCompare(opts = {}) {
     if (state.running) return;
     const pageProduct = state.product || await refreshProduct();
+    const generation = ++state.compareGeneration;
+    const comparedVariantKey = comparisonKey(pageProduct);
     const searchQuery = String(opts.query || '').trim();
     const freeSearch = opts.freeSearch === true && !!searchQuery;
     state.freeSearch = freeSearch; state.searchQuery = freeSearch ? searchQuery : ''; state.searchMode = freeSearch ? (opts.mode === 'related' ? 'related' : 'manual') : 'product';
@@ -2066,12 +2167,15 @@ const App = (() => {
     const p = freeSearch
       ? Model.product({ id: `manual-search:${U.compact(searchQuery)}`, key: `manual-search:${U.compact(searchQuery)}`, host: 'manual-search', title: searchQuery })
       : pageProduct;
-    state.banner = ''; state.running = true; state.offers = []; state.sources = {};
+    state.banner = opts.automaticVariantRefresh
+      ? `در حال مقایسهٔ قیمت‌های رنگ «${pageProduct.color || pageProduct.variantTitle || ''}»…`
+      : '';
+    state.running = true; state.offers = []; state.sources = {};
     emit();
     if (!freeSearch && p.host.endsWith('digikala.com')) {
       const pending = state.dkProductId === String(p.id) ? state.dkPromise : null;
       if (pending) await pending;
-      if (state.product?.key !== p.key) { state.running = false; emit(); return; }
+      if (generation !== state.compareGeneration || state.product?.key !== p.key || comparisonKey(state.product) !== comparedVariantKey) { finishInvalidatedCompare(); return; }
       if (state.product?.key === p.key && state.dkProductId === String(p.id) && state.dk) {
         applyDigikalaMatchMetadata(p, state.dk);
         if (state.product !== p) applyDigikalaMatchMetadata(state.product, state.dk);
@@ -2083,11 +2187,13 @@ const App = (() => {
     await Promise.all(Object.keys(reg).filter(id => reg[id].implemented && cfg[id]).map(async id => {
       try {
         const r = await reg[id].fetch(p, { ...opts, query: freeSearch ? searchQuery : opts.query, freeSearch });
+        if (generation !== state.compareGeneration) return;
         state.sources[id] = { status: r.status, count: r.offers.length, note: r.note || '', error: r.error || '', nearMiss: r.nearMiss || [], candidates: r.candidates || [], chosenKey: r.chosenKey || '', query: r.query || '', tried: r.tried || [], ts: Date.now() };
         state.offers.push(...r.offers);
-      } catch (e) { state.sources[id] = { status: 'error', count: 0, error: e.message, ts: Date.now() }; Log.error(id, e.message); }
+      } catch (e) { if (generation !== state.compareGeneration) return; state.sources[id] = { status: 'error', count: 0, error: e.message, ts: Date.now() }; Log.error(id, e.message); }
       emit();
     }));
+    if (generation !== state.compareGeneration) { finishInvalidatedCompare(); return; }
     const mirroredSource = { 'basalam.com': 'basalam', 'digikala.com': 'digikala_shop', 'snappshop.ir': 'snappshop', 'tapsi.shop': 'tapsi_shop' };
     let removedDuplicates = 0, removedUnverified = 0;
     state.offers = state.offers.filter(offer => {
@@ -2113,7 +2219,9 @@ const App = (() => {
       if (removedDuplicates) Log.info('emalls', `${U.toFa(removedDuplicates)} پیشنهاد تکراری با منبع اصلی ادغام شد`);
       if (removedUnverified) Log.warn('emalls', `${U.toFa(removedUnverified)} پیشنهاد فروش ایمالز در منبع مستقیم تأیید نشد و نمایش داده نشد`);
     }
-    state.running = false; emit();
+    state.running = false;
+    if (opts.automaticVariantRefresh) state.banner = `نتایج قیمت برای رنگ «${state.product?.color || state.product?.variantTitle || ''}» به‌روز شد.`;
+    emit();
   }
   function runRelatedSearch() {
     const query = Match.broadenedQuery(state.product?.title || '');
@@ -2263,7 +2371,7 @@ const Exporter = (() => {
     for (const x of (p?.local || [])) rows.push([key, p?.title || '', new Date(x.t).toISOString(), x.p, 'local', x.src || 'local']);
     return rows.map(r => r.map(q).join(',')).join('\n');
   }
-  const jsonAll = extra => JSON.stringify({ app: 'تخفیف‌سنج 15.2.58', exportedAt: new Date().toISOString(), db: Store.get(), ...extra }, null, 2);
+  const jsonAll = extra => JSON.stringify({ app: 'تخفیف‌سنج 15.2.59', exportedAt: new Date().toISOString(), db: Store.get(), ...extra }, null, 2);
   function matchFeedbackJson() {
     const seen = new Set(), samples = (Array.isArray(Store.get().matchFeedback) ? Store.get().matchFeedback : [])
       .filter(item => item && (item.verdict === 'correct' || item.verdict === 'wrong'))
@@ -3540,16 +3648,22 @@ const Main = (() => {
     document.addEventListener('keydown', e => { if (e.altKey && e.shiftKey && e.code === 'KeyG') { e.preventDefault(); UI.toggle(); } });
     const isDk = /(^|\.)digikala\.com$/.test(location.hostname);
     if (isDk) Alerts.start();
-    let lastHref = '', refreshTimer = null;
+    let lastHref = '', refreshTimer = null, refreshDelay = Infinity, refreshHref = '';
     const cancelRefresh = () => { if (refreshTimer !== null) { clearTimeout(refreshTimer); refreshTimer = null; } };
-    const scheduleRefresh = href => {
+    const scheduleRefresh = (href, delay = 1200) => {
+      if (refreshTimer !== null && refreshHref === href && refreshDelay <= delay) return;
       cancelRefresh();
+      refreshHref = href; refreshDelay = delay;
       refreshTimer = setTimeout(() => {
-        refreshTimer = null;
+        refreshTimer = null; refreshDelay = Infinity; refreshHref = '';
         const should = !Store.get().settings.productPageOnly || Extract.looksLikeProductPage();
         if (location.href === href && should && document.getElementById(UI.HOST_ID)) App.refreshProduct();
-      }, 1200);
+      }, delay);
     };
+    const productId = href => String(href || '').match(/dkp-(\d+)/i)?.[1] || '';
+    if (isDk) Extract.watchVariantSelection(({ sameProduct }) => {
+      if (document.getElementById(UI.HOST_ID)) scheduleRefresh(location.href, sameProduct ? 450 : 1200);
+    });
     const check = () => {
       const should = !Store.get().settings.productPageOnly || Extract.looksLikeProductPage();
       const mounted = !!document.getElementById(UI.HOST_ID);
@@ -3557,14 +3671,16 @@ const Main = (() => {
       if (justMounted) UI.mount();
       if (!should && mounted) { UI.unmount(); cancelRefresh(); }
       const href = location.href, changed = href !== lastHref;
+      const previousHref = lastHref;
       if (changed) lastHref = href;
       if (should && (changed || justMounted)) {
-        scheduleRefresh(href);
+        const sameProductRoute = isDk && !!productId(previousHref) && productId(previousHref) === productId(href);
+        scheduleRefresh(href, sameProductRoute ? 450 : 1200);
       } else if (!should && changed) cancelRefresh();
     };
     const run = () => { try { check(); } catch (e) { Log.error('main', e.message); } };
     setTimeout(run, 600); setInterval(run, 1500);
-    Log.info('main', 'تخفیف‌سنج 15.2.58 آماده شد');
+    Log.info('main', 'تخفیف‌سنج 15.2.59 آماده شد');
   }
   return { init };
 })();

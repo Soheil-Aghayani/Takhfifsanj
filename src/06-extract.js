@@ -220,12 +220,30 @@ const Extract = (() => {
     return null;
   }
 
-  function selectedColor() {
-    const m = U.digits(document.body.innerText || '').match(/رنگ\s*[:：]\s*([^\n\r]{1,30})/); return m ? m[1].trim() : '';
+  function selectedColor(root = document) {
+    const variantPanel = root.querySelector?.('[data-testid="pdp-variant"]');
+    const text = variantPanel
+      ? (variantPanel.innerText || variantPanel.textContent || '')
+      : (root.body?.innerText || root.documentElement?.innerText || root.innerText || '');
+    const m = U.digits(text).match(/رنگ\s*[:：]\s*([^\n\r]{1,30})/); return m ? m[1].trim() : '';
   }
   function digikalaIds() {
     const m = location.pathname.match(/dkp-(\d+)/i); const v = new URLSearchParams(location.search).get('variant_id');
     return m ? { pid: m[1], variantId: v || '' } : null;
+  }
+  function selectionSignature() {
+    const ids = digikalaIds();
+    return ids ? `${ids.pid}|${ids.variantId}|${U.compact(selectedColor())}` : '';
+  }
+  function watchVariantSelection(callback, intervalMs = 450) {
+    let previous = selectionSignature();
+    const timer = setInterval(() => {
+      const current = selectionSignature();
+      if (!current || current === previous) return;
+      const prior = previous; previous = current;
+      callback({ current, previous: prior, sameProduct: !!prior && prior.split('|')[0] === current.split('|')[0] });
+    }, Math.max(250, intervalMs));
+    return () => clearInterval(timer);
   }
 
   // Main entry: returns Model.product-compatible plain data.
@@ -271,5 +289,5 @@ const Extract = (() => {
     if (jsonLd(document)) return true;
     return !!([...document.querySelectorAll('button')].some(b => /افزودن به سبد/.test(b.textContent || '')) && document.querySelector('h1'));
   }
-  return { KNOWN, isStoreName, matchKnownSite, cleanTitle, coreTitle, jsonLd, reconcileJsonLd, product, looksLikeProductPage, digikalaIds, selectedColor, buyBarPrice, claimedOldPrice };
+  return { KNOWN, isStoreName, matchKnownSite, cleanTitle, coreTitle, jsonLd, reconcileJsonLd, product, looksLikeProductPage, digikalaIds, selectedColor, selectionSignature, watchVariantSelection, buyBarPrice, claimedOldPrice };
 })();
