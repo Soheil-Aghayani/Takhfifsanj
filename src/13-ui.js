@@ -236,6 +236,10 @@ details.card summary{cursor:pointer;list-style:none}details.card summary::-webki
 .offer-feedback button:hover{background:var(--card);color:var(--ink)}
 .offer-feedback button[aria-pressed="true"].feedback-correct{border-color:var(--good);color:var(--good);background:var(--good-soft)}
 .offer-feedback button[aria-pressed="true"].feedback-wrong{border-color:var(--bad);color:var(--bad);background:color-mix(in srgb,var(--bad) 10%,transparent)}
+.offer-feedback-reason{display:flex;flex-basis:100%;align-items:center;gap:6px;margin-top:3px}
+.offer-feedback-reason .select-shell{flex:1 1 auto}
+.offer-feedback-reason select{width:100%;min-width:0;height:32px;padding:4px 9px;border:1px solid var(--line);border-radius:9px;background:var(--panel);color:var(--ink);font:inherit;font-size:10.5px}
+.offer-feedback-reason .btn{min-height:32px;padding:5px 9px}
 .user-rejected-offers{display:grid;gap:8px}
 .user-rejected-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 0;border-top:1px solid var(--line)}
 .user-rejected-copy{display:grid;gap:3px;min-width:0;overflow-wrap:anywhere}
@@ -294,7 +298,7 @@ svg text{font-family:inherit}
 @media(max-width:380px){.tabs{gap:4px;padding-inline:6px}.tab-main{gap:2px}.tab{font-size:9.5px;padding-inline:1px}.tab.on{padding-inline:1px}.body{padding:10px}.history-toolbar{align-items:flex-start;flex-direction:column}.watch-target-controls input{width:108px!important}.collection-icon-choice{width:34px;height:34px}}
 @media(prefers-reduced-motion:reduce){.tab,.tab-icon,.tab-label,.switch-track,.switch-track:after,.collection-pill,.collection-icon-choice{transition:none}}
 `;
-  let host, root, S;
+  let host, root, S, feedbackDraftKey = '', feedbackDraftReason = '', feedbackDraftOwner = '';
   const $ = s => root.querySelector(s);
   const ICON_VIEWBOXES = { toman: '0 0 14 16' };
   const icon = (name, size = 16, extraClass = '') => {
@@ -389,11 +393,12 @@ svg text{font-family:inherit}
 
   const offerFeedbackControls = offer => {
     if (S.freeSearch || !S.product) return '';
-    const feedback = App.matchFeedback(offer), verdict = feedback?.verdict || '', index = S.offers.indexOf(offer);
+    const feedback = App.matchFeedback(offer), verdict = feedback?.verdict || '', index = S.offers.indexOf(offer), key = Model.matchFeedbackKey(offer), owner = `${S.product.key}|variant|${S.product.variantId || ''}`, editing = key === feedbackDraftKey && owner === feedbackDraftOwner;
+    const reasonEditor = editing ? '<div class="offer-feedback-reason"><span class="select-shell"><select data-sel="feedbackReason" aria-label="دلیل اشتباه بودن پیشنهاد"><option value="">دلیل را انتخاب کنید…</option>' + Model.MATCH_FEEDBACK_REASONS.map(reason => '<option value="' + reason.id + '" ' + (feedbackDraftReason === reason.id ? 'selected' : '') + '>' + U.esc(reason.label) + '</option>').join('') + '</select></span><button type="button" class="btn sec icon-btn" data-act="saveMatchFeedback" title="ثبت گزارش محلی" ' + (Model.matchFeedbackReason(feedbackDraftReason) ? '' : 'disabled') + '>' + iconText('check', 'ثبت') + '</button><button type="button" class="btn sec icon-only" data-act="cancelMatchFeedback" title="انصراف" aria-label="انصراف">' + icon('close', 14) + '</button></div>' : '';
     return '<div class="offer-feedback" role="group" aria-label="بازخورد تطبیق">' +
       '<span class="offer-feedback-label">' + (verdict === 'correct' ? 'تطبیق تأییدشدهٔ شما' : '') + '</span>' +
       '<button type="button" class="' + (verdict === 'correct' ? 'feedback-correct' : '') + '" data-act="matchFeedback" data-verdict="correct" data-offer-index="' + index + '" title="تطبیق درست" aria-label="تطبیق درست" aria-pressed="' + (verdict === 'correct') + '">' + icon('check', 14) + '</button>' +
-      '<button type="button" class="' + (verdict === 'wrong' ? 'feedback-wrong' : '') + '" data-act="matchFeedback" data-verdict="wrong" data-offer-index="' + index + '" title="محصول اشتباه" aria-label="محصول اشتباه" aria-pressed="' + (verdict === 'wrong') + '">' + icon('close', 14) + '</button></div>';
+      '<button type="button" class="' + (verdict === 'wrong' ? 'feedback-wrong' : '') + '" data-act="matchFeedback" data-verdict="wrong" data-offer-index="' + index + '" title="محصول اشتباه" aria-label="محصول اشتباه" aria-pressed="' + (verdict === 'wrong') + '">' + icon('close', 14) + '</button>' + reasonEditor + '</div>';
   };
   const MATCH_SCORE_TONE = { high: 'good', medium: 'warn', low: 'bad' };
   const STATUS = { ok: ['فعال', 'good'], loading: ['در حال دریافت…', ''], empty: ['بدون نتیجه', 'warn'], 'no-match': ['تطبیقی پیدا نشد', 'warn'], error: ['خطا', 'bad'], unavailable: ['در دسترس نیست', ''], off: ['خاموش', ''] };
@@ -652,7 +657,7 @@ svg text{font-family:inherit}
     const diagnostics = `<div class="diagnostics-option"><div class="diagnostics-option-copy">${icon('bug')}<div><b>گزارش و عیب‌یابی</b><small>نسخهٔ افزونه، رویدادها و خطاهای اخیر</small></div></div><button type="button" class="btn sec icon-btn diagnostics-open" data-tab="log" aria-controls="body" title="بازکردن گزارش و عیب‌یابی">${iconText('bug', 'بازکردن')}</button></div>`;
     h += settingsSection('عیب‌یابی', 'bug', diagnostics);
     const feedbackCount = Array.isArray(Store.get().matchFeedback) ? Store.get().matchFeedback.length : 0;
-    const feedbackSettings = '<div class="match-feedback-settings"><div class="match-feedback-copy"><b>بازخوردهای تطبیق · ' + U.toFa(feedbackCount) + ' نمونه</b><small>بازخورد فقط با کلیک شما ذخیره می‌شود. خروجی آموزشی شامل منبع و عنوان‌های کالا است؛ لینک، شناسه و قیمت در آن نیست.</small></div><div class="match-feedback-actions"><button type="button" class="btn sec icon-btn" data-act="exportMatchFeedback" title="خروجی نمونه‌های آموزشی" ' + (feedbackCount ? '' : 'disabled') + '>' + iconText('download', 'خروجی نمونه‌ها') + '</button><button type="button" class="btn sec icon-btn" data-act="clearMatchFeedback" title="پاک‌کردن نمونه‌های بازخورد" ' + (feedbackCount ? '' : 'disabled') + '>' + iconText('trash', 'پاک‌کردن') + '</button></div></div>';
+    const feedbackSettings = '<div class="match-feedback-settings"><div class="match-feedback-copy"><b>بازخوردهای تطبیق · ' + U.toFa(feedbackCount) + ' نمونه</b><small>در گزارش اشتباه، دلیل انتخاب کنید. نمونه‌ها محلی می‌مانند؛ خروجی آموزشی منبع، عنوان‌ها، شواهد و دلیل را دارد و لینک، شناسه و قیمت را حذف می‌کند. تا وقتی endpoint امن تنظیم نشود، چیزی آپلود نمی‌شود.</small></div><div class="match-feedback-actions"><button type="button" class="btn sec icon-btn" data-act="exportMatchFeedback" title="خروجی نمونه‌های آموزشی" ' + (feedbackCount ? '' : 'disabled') + '>' + iconText('download', 'خروجی نمونه‌ها') + '</button><button type="button" class="btn sec icon-btn" data-act="clearMatchFeedback" title="پاک‌کردن نمونه‌های بازخورد" ' + (feedbackCount ? '' : 'disabled') + '>' + iconText('trash', 'پاک‌کردن') + '</button></div></div>';
     h += settingsSection('یادگیری تطبیق', 'check', feedbackSettings);
     const dataActions = `<div class="btns"><button class="btn sec icon-btn" data-act="expCsv">${iconText('download', 'خروجی CSV')}</button><button class="btn sec icon-btn" data-act="expJson">${iconText('download', 'خروجی JSON')}</button><button class="btn sec icon-btn" data-act="impCsv">${iconText('upload', 'ورود CSV')}</button><button class="btn bad icon-btn" data-act="clearProd" title="پاک‌کردن تاریخچهٔ محلی این محصول">${iconText('trash', 'حذف محصول')}</button><button class="btn bad icon-btn" data-act="clearAll" title="پاک‌کردن همهٔ داده‌ها و تنظیمات">${iconText('trash', 'حذف همه')}</button></div><input type="file" id="file" accept=".csv" style="display:none">`;
     const aboutData = `<div class="about-data-layout"><div><div class="about-copy"><b>تخفیف‌سنج</b><p>ابزاری برای مقایسهٔ قیمت، بررسی سابقه و پیگیری کاهش قیمت محصولات در فروشگاه‌های پشتیبانی‌شده.</p></div><div class="about-data-actions"><div class="about-repo"><a href="https://github.com/Soheil-Aghayani/Takhfifsanj" target="_blank" rel="noopener noreferrer" aria-label="مخزن تخفیف‌سنج در گیت‌هاب" title="مخزن تخفیف‌سنج در گیت‌هاب">${icon('global')}<span>مخزن پروژه</span></a></div><div class="contact-links" aria-label="راه‌های تماس"><a href="mailto:soheyl.aghayani@gmail.com" aria-label="ارسال ایمیل" title="ایمیل">${icon('letter')}</a><a href="https://t.me/env_soh" target="_blank" rel="noopener noreferrer" aria-label="تماس در تلگرام" title="تلگرام">${icon('chat')}</a></div></div></div><section class="saved-data-section" aria-labelledby="savedDataHeading"><h4 class="saved-data-heading" id="savedDataHeading">${icon('file')}<span>داده‌های ذخیره‌شده</span></h4><div class="saved-data-actions">${dataActions}</div></section></div>`;
@@ -906,6 +911,8 @@ svg text{font-family:inherit}
     queuedAppRender = false;
     if (tabMorphActive) cancelTabMorph();
     const st = Store.get().settings, p = S.product || {}, freeSearchView = S.freeSearch && S.tab === 'compare';
+    const feedbackOwner = `${p.key || ''}|variant|${p.variantId || ''}`;
+    if (feedbackDraftKey && feedbackDraftOwner !== feedbackOwner) { feedbackDraftKey = ''; feedbackDraftReason = ''; feedbackDraftOwner = ''; }
     const pn = $('#panel'); if (!pn) return;
     pn.classList.toggle('wide', !!st.wide);
     const wideLabel = st.wide ? 'باریک‌کردن پنل' : 'عریض‌کردن پنل'; $('#wide').title = wideLabel; $('#wide').setAttribute('aria-label', wideLabel);
@@ -1024,11 +1031,22 @@ svg text{font-family:inherit}
       else if (a === 'matchFeedback' || a === 'restoreMatchFeedback') {
         const index = Number(t.dataset.offerIndex), offer = S.offers[index];
         if (!Number.isInteger(index) || !offer) return;
+        if (a === 'matchFeedback' && t.dataset.verdict === 'wrong') {
+          feedbackDraftKey = Model.matchFeedbackKey(offer); feedbackDraftReason = App.matchFeedback(offer)?.reason || ''; feedbackDraftOwner = `${S.product.key}|variant|${S.product.variantId || ''}`;
+          render(); requestAnimationFrame(() => $('[data-sel="feedbackReason"]')?.focus()); return;
+        }
+        feedbackDraftKey = ''; feedbackDraftReason = ''; feedbackDraftOwner = '';
         App.setMatchFeedback(offer, a === 'restoreMatchFeedback' ? null : t.dataset.verdict);
         return;
       }
+      else if (a === 'saveMatchFeedback') {
+        const offer = S.offers.find(item => Model.matchFeedbackKey(item) === feedbackDraftKey), reason = Model.matchFeedbackReason(feedbackDraftReason);
+        if (!offer || !reason) return;
+        feedbackDraftKey = ''; feedbackDraftReason = ''; feedbackDraftOwner = ''; App.setMatchFeedback(offer, 'wrong', reason); S.banner = 'گزارش اشتباه با دلیل، فقط روی این دستگاه ذخیره شد.'; return render();
+      }
+      else if (a === 'cancelMatchFeedback') { feedbackDraftKey = ''; feedbackDraftReason = ''; feedbackDraftOwner = ''; return render(); }
       else if (a === 'clearMatchFeedback') {
-        if (confirm('همهٔ نمونه‌های بازخورد تطبیق پاک شوند؟')) { Store.clearMatchFeedback(); render(); }
+        if (confirm('همهٔ نمونه‌های بازخورد تطبیق پاک شوند؟')) { feedbackDraftKey = ''; feedbackDraftReason = ''; feedbackDraftOwner = ''; Store.clearMatchFeedback(); render(); }
         return;
       }
       else if (a === 'exportMatchFeedback') { Exporter.download('takhfifsanj-match-feedback.json', Exporter.matchFeedbackJson(), 'application/json'); return; }
@@ -1115,7 +1133,8 @@ svg text{font-family:inherit}
     });
     root.addEventListener('change', e => {
       const t = e.target, st = Store.get().settings;
-      if (t.dataset.sel === 'cand') { App.pickCandidate(t.value); return; }
+      if (t.dataset.sel === 'feedbackReason') { feedbackDraftReason = Model.matchFeedbackReason(t.value); const saveButton = root.querySelector('[data-act="saveMatchFeedback"]'); if (saveButton) saveButton.disabled = !feedbackDraftReason; return; }
+      else if (t.dataset.sel === 'cand') { App.pickCandidate(t.value); return; }
       else if (t.dataset.sel === 'compareProduct') { App.setPageComparisonSelection([...root.querySelectorAll('[data-sel="compareProduct"]:checked')].map(input => input.value)); return; }
       else if (t.id === 'tgt') return;
       else if (t.dataset.sel === 'collection') { const product = Store.get().products[t.dataset.key]; if (product) product.collectionId = t.value || ''; Store.save(); return render(); }

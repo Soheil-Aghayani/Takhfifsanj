@@ -84,20 +84,17 @@ const Store = (() => {
     const candidateKey = Model.matchFeedbackKey(offer).slice(0, 600);
     return get().matchFeedback.find(item => item.productKey === String(productKey || '') && item.candidateKey === candidateKey) || null;
   }
-  function setMatchFeedback(productKey, productTitle, offer, verdict) {
+  function setMatchFeedback(productKey, productTitle, offer, verdict, details = {}) {
     if (!productKey || !offer) return null;
+    if (verdict === 'wrong' && !Model.matchFeedbackReason(details.reason)) return null;
     productKey = String(productKey);
     const candidateKey = Model.matchFeedbackKey(offer).slice(0, 600), records = get().matchFeedback;
     const kept = records.filter(item => item.productKey !== productKey || item.candidateKey !== candidateKey);
     if (verdict !== 'correct' && verdict !== 'wrong') {
       db.matchFeedback = kept; save(); return null;
     }
-    const entry = {
-      productKey, productTitle: String(productTitle || '').slice(0, 300),
-      sourceId: String(offer.sourceId || '').slice(0, 40), candidateKey,
-      candidateTitle: String(offer.matchTitle || offer.seller || '').slice(0, 300),
-      seller: String(offer.seller || '').slice(0, 120), verdict, updatedAt: Date.now()
-    };
+    const entry = Model.matchFeedbackRecord(productKey, productTitle, offer, verdict, details);
+    if (!entry) return null;
     kept.push(entry);
     db.matchFeedback = kept.slice(-500);
     save();

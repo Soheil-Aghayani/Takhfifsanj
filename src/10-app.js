@@ -288,11 +288,13 @@ const App = (() => {
     }
     return { visible, rejected };
   }
-  function setMatchFeedback(offer, verdict) {
+  function setMatchFeedback(offer, verdict, reason = '') {
     const product = state.product;
     if (!product || state.freeSearch || !offer || (verdict !== null && verdict !== 'correct' && verdict !== 'wrong')) return null;
+    if (verdict === 'wrong' && !Model.matchFeedbackReason(reason)) return null;
     const title = [product.title, product.variantTitle].filter(Boolean).join(' ');
-    const saved = Store.setMatchFeedback(feedbackProductKey(product), title, offer, verdict);
+    const evidence = Match.evidence(product.title, offer.matchTitle, { brandAliases: product.brandAliases || [], variantTitle: product.variantTitle || '' });
+    const saved = Store.setMatchFeedback(feedbackProductKey(product), title, offer, verdict, { reason, evidence });
     Log.info('match', verdict === 'wrong' ? 'پیشنهاد به‌عنوان محصول اشتباه ثبت شد (محلی)' : verdict === 'correct' ? 'تطبیق درست ثبت شد (محلی)' : 'بازخورد تطبیق بازگردانی شد (محلی)');
     emit();
     return saved;

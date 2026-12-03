@@ -1,6 +1,13 @@
 /* ===== Model: the standard data records shared by every module ===== */
 const Model = (() => {
   const now = () => Date.now();
+  const MATCH_FEEDBACK_REASONS = Object.freeze([
+    { id: 'brand', label: 'برند اشتباه' }, { id: 'type', label: 'نوع کالا اشتباه' },
+    { id: 'model', label: 'مدل یا کد اشتباه' }, { id: 'variant', label: 'رنگ یا واریانت اشتباه' },
+    { id: 'spec', label: 'مشخصات، اندازه یا ظرفیت اشتباه' }, { id: 'seller', label: 'فروشنده یا لینک نامرتبط' },
+    { id: 'stock', label: 'ناموجود' }, { id: 'other', label: 'دلیل دیگر' }
+  ]);
+  const matchFeedbackReason = value => MATCH_FEEDBACK_REASONS.some(reason => reason.id === value) ? value : '';
   const safeHttpUrl = value => {
     try {
       const raw = String(value || '').trim();
@@ -37,6 +44,19 @@ const Model = (() => {
     if (title) return sourceId + '|title|' + title;
     return sourceId + '|product|' + String(offer?.productId || '').trim() + '|seller|' + U.compact(offer?.seller || '');
   }
+  function matchFeedbackRecord(productKey, productTitle, offer, verdict, details = {}) {
+    const reason = verdict === 'wrong' ? matchFeedbackReason(details.reason) : '';
+    if (!productKey || !offer || !['correct', 'wrong'].includes(verdict) || (verdict === 'wrong' && !reason)) return null;
+    const evidence = (Array.isArray(details.evidence) ? details.evidence : []).slice(0, 20)
+      .map(row => ({ label: String(row?.label || '').slice(0, 60), value: String(row?.value || '').slice(0, 240) }))
+      .filter(row => row.label && row.value);
+    return {
+      productKey: String(productKey).slice(0, 600), productTitle: String(productTitle || '').slice(0, 300),
+      sourceId: String(offer.sourceId || '').slice(0, 40), candidateKey: matchFeedbackKey(offer).slice(0, 600),
+      candidateTitle: String(offer.matchTitle || offer.seller || '').slice(0, 300),
+      seller: String(offer.seller || '').slice(0, 120), verdict, reason, evidence, updatedAt: now()
+    };
+  }
   // One seller price from any source.
   function offer(o) {
     return {
@@ -66,5 +86,5 @@ const Model = (() => {
     return { t: o.t, day: o.day || '', price: o.price, rrp: o.rrp ?? null, seller: o.seller || '', warranty: o.warranty || '',
       marketable: o.marketable !== false, source: o.source, kind: o.kind || 'selling_price', currency: 'IRT' };
   }
-  return { product, offer, point, matchFeedbackKey };
+  return { product, offer, point, matchFeedbackKey, matchFeedbackRecord, MATCH_FEEDBACK_REASONS, matchFeedbackReason };
 })();
