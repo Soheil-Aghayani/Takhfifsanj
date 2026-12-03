@@ -12,9 +12,10 @@ const UI = (() => {
 .icon{display:inline-block;width:16px;height:16px;flex:0 0 auto;vertical-align:middle}.icon-sm{width:14px;height:14px}
 .brand-logo{object-fit:contain;border-radius:4px;background:#fff}
 #pill:hover{filter:brightness(1.1)}
-#panel{position:relative;display:none;width:min(420px,calc(100vw - 20px));height:84vh;max-height:84vh;flex-direction:column;background:var(--panel);border:1px solid var(--line);border-radius:18px;box-shadow:var(--shadow);overflow:hidden}
+#panel{position:relative;display:none;width:min(420px,calc(100vw - 20px));height:min(78vh,700px);max-height:min(78vh,700px);flex-direction:column;background:var(--panel);border:1px solid var(--line);border-radius:18px;box-shadow:var(--shadow);overflow:hidden}
 #panel.open{display:flex}
 #panel.wide{width:min(560px,calc(100vw - 20px))}
+@supports (height:1dvh){#panel{height:min(78dvh,700px);max-height:min(78dvh,700px)}}
 header,.hero{flex-shrink:0}
 .tb{width:100%;border-collapse:collapse;font-size:12px}.tb td{padding:5px 3px;border-bottom:1px solid var(--line);vertical-align:middle}.tb th{padding:4px 3px;color:var(--mut);font-size:10px;font-weight:600;text-align:right;border-bottom:1px solid var(--line)}.tb tr.best td{background:rgba(52,211,153,.08)}.dot{width:8px;height:8px;border-radius:50%;display:inline-block;margin-left:4px}.dot.high{background:var(--acc2)}.dot.medium{background:var(--warn)}.dot.low{background:var(--bad)}
 input[type=text]{min-width:0}#q{flex:1}
@@ -925,7 +926,6 @@ svg text{font-family:inherit}
     host.style.left = left + 'px'; host.style.top = top + 'px'; host.style.right = 'auto'; host.style.bottom = 'auto';
   }
   function setOpen(o) {
-    const st = Store.get().settings; st.open = o; Store.save();
     $('#panel').classList.toggle('open', o); $('#pill').style.display = o ? 'none' : 'inline-flex';
     $('#pill').setAttribute('aria-expanded', String(o));
     if (o) { App.refreshProduct(); } requestAnimationFrame(applyPos);
@@ -970,7 +970,7 @@ svg text{font-family:inherit}
     makeDraggable(hdr, { ignore: '.x' }); makeDraggable(pill, { onTap: () => setOpen(true) });
     $('#wide').onclick = () => { const st = Store.get().settings; st.wide = !st.wide; Store.save(); render(); requestAnimationFrame(applyPos); };
     $('#body').addEventListener('scroll', () => { const t = $('#body').scrollTop, pn = $('#panel'); if (t > 60) pn.classList.add('compact'); else if (t < 8) pn.classList.remove('compact'); });
-    $('#min').onclick = () => setOpen(false); $('#close').onclick = () => { Store.get().settings.open = false; Store.save(); host.style.display = 'none'; };
+    $('#min').onclick = () => setOpen(false); $('#close').onclick = () => { host.style.display = 'none'; };
     root.addEventListener('click', async e => {
       const t = e.target.closest('[data-tab],[data-act],[data-range],[data-rm],[data-collection-icon],[data-source-filter]'); if (!t) return;
       if (t.dataset.collectionIcon) {
@@ -1133,7 +1133,6 @@ svg text{font-family:inherit}
       </section></div>`;
     bind(); App.on(queueAppRender); render(); requestAnimationFrame(applyPos);
     addEventListener('resize', () => { applyPos(); positionTabIndicator(); });
-    if (Store.get().settings.open) setOpen(true);
   }
   const toggle = () => {
     if (!host) return false;

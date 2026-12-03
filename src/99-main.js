@@ -26,14 +26,12 @@ const Main = (() => {
       const href = location.href, changed = href !== lastHref;
       if (changed) lastHref = href;
       if (should && (changed || justMounted)) {
-        // setOpen(true) refreshes immediately when the panel mounts already open.
-        if (justMounted && Store.get().settings.open) cancelRefresh();
-        else scheduleRefresh(href);
+        scheduleRefresh(href);
       } else if (!should && changed) cancelRefresh();
     };
     const run = () => { try { check(); } catch (e) { Log.error('main', e.message); } };
     setTimeout(run, 600); setInterval(run, 1500);
-    Log.info('main', 'تخفیف‌سنج 15.2.54 آماده شد');
+    Log.info('main', 'تخفیف‌سنج 15.2.55 آماده شد');
   }
   return { init };
 })();

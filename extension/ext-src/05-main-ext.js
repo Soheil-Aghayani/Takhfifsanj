@@ -34,9 +34,7 @@ const Main = (() => {
       const href = location.href, changed = href !== lastHref;
       if (changed) lastHref = href;
       if (should && (changed || justMounted)) {
-        // setOpen(true) refreshes immediately when the panel mounts already open.
-        if (justMounted && Store.get().settings.open) cancelRefresh();
-        else scheduleRefresh(href);
+        scheduleRefresh(href);
       } else if (!should && changed) cancelRefresh();
     };
     const run = () => { try { check(); } catch (e) { Log.error('main', e.message); } };
