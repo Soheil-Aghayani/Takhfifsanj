@@ -2534,7 +2534,7 @@ const Exporter = (() => {
     for (const x of (p?.local || [])) rows.push([key, p?.title || '', new Date(x.t).toISOString(), x.p, 'local', x.src || 'local']);
     return rows.map(r => r.map(q).join(',')).join('\n');
   }
-  const jsonAll = extra => JSON.stringify({ app: 'تخفیف‌سنج 15.2.65', exportedAt: new Date().toISOString(), db: Store.get(), ...extra }, null, 2);
+  const jsonAll = extra => JSON.stringify({ app: 'تخفیف‌سنج 15.2.69', exportedAt: new Date().toISOString(), db: Store.get(), ...extra }, null, 2);
   function matchFeedbackJson() {
     const seen = new Set(), samples = (Array.isArray(Store.get().matchFeedback) ? Store.get().matchFeedback : [])
       .filter(item => item && (item.verdict === 'correct' || item.verdict === 'wrong'))
@@ -3929,7 +3929,7 @@ const Main = (() => {
     };
     const run = () => { try { check(); } catch (e) { Log.error('main', e.message); } };
     setTimeout(run, 600); setInterval(run, 1500);
-    Log.info('main', 'تخفیف‌سنج 15.2.65 آماده شد');
+    Log.info('main', 'تخفیف‌سنج 15.2.69 آماده شد');
   }
   return { init };
 })();
