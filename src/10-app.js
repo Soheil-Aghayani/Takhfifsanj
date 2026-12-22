@@ -14,7 +14,7 @@ const App = (() => {
   };
   const subs = new Set(); const emit = () => subs.forEach(f => { try { f(state); } catch (e) { Log.error('ui', e.message); } });
   const on = f => subs.add(f);
-  let variantCompareTimer = null;
+  let variantCompareTimer = null, activeCompareGeneration = 0;
   const TRUSTED_PAGE_PRICE = /JSON-LD|نوار خرید|متای صفحه|data-testid|دستی/;
 
   function applyDigikalaMatchMetadata(product, data) {
@@ -68,7 +68,8 @@ const App = (() => {
       if (state.product && comparisonKey(state.product) === key) runCompare({ automaticVariantRefresh: true }).catch(error => Log.error('compare', error.message));
     }, 350);
   }
-  function finishInvalidatedCompare() {
+  function finishInvalidatedCompare(generation) {
+    if (activeCompareGeneration !== generation) return;
     state.running = false;
     const rerun = state.compareAfterVariantChange;
     state.compareAfterVariantChange = false; state.offers = []; state.sources = {};
@@ -157,6 +158,7 @@ const App = (() => {
     if (!p.price && sameProduct && !variantChanged && prev.priceSource === 'دستی') { p.price = prev.price; p.priceSource = 'دستی'; }
     if (state.key && state.key !== p.key) {
       state.compareGeneration++; state.compareAfterVariantChange = false;
+      state.running = false; activeCompareGeneration = 0;
       state.offers = []; state.sources = {}; state.chart = null; state.chartError = ''; state.chartFromCache = false; state.chartFetchedAt = 0; state.chartStale = false; state.historyNotice = ''; state.dk = null; state.dkTs = 0; state.dkPromise = null; state.dkProductId = ''; state.dkFetching = false; state.variantIdx = 0; state.variantExact = false; state.variantManual = false;
     }
     if (variantChanged && !state.freeSearch) {
@@ -274,9 +276,10 @@ const App = (() => {
   }
 
   async function runCompare(opts = {}) {
-    if (state.running) return;
+    if (state.running && !opts.freeSearch) return;
     const pageProduct = state.product || await refreshProduct();
     const generation = ++state.compareGeneration;
+    activeCompareGeneration = generation;
     const comparedVariantKey = comparisonKey(pageProduct);
     const searchQuery = String(opts.query || '').trim();
     const freeSearch = opts.freeSearch === true && !!searchQuery;
@@ -293,7 +296,7 @@ const App = (() => {
     if (!freeSearch && p.host.endsWith('digikala.com')) {
       const pending = state.dkProductId === String(p.id) ? state.dkPromise : null;
       if (pending) await pending;
-      if (generation !== state.compareGeneration || state.product?.key !== p.key || comparisonKey(state.product) !== comparedVariantKey) { finishInvalidatedCompare(); return; }
+      if (generation !== state.compareGeneration || state.product?.key !== p.key || comparisonKey(state.product) !== comparedVariantKey) { finishInvalidatedCompare(generation); return; }
       if (state.product?.key === p.key && state.dkProductId === String(p.id) && state.dk) {
         applyDigikalaMatchMetadata(p, state.dk);
         if (state.product !== p) applyDigikalaMatchMetadata(state.product, state.dk);
@@ -311,7 +314,7 @@ const App = (() => {
       } catch (e) { if (generation !== state.compareGeneration) return; state.sources[id] = { status: 'error', count: 0, error: e.message, ts: Date.now() }; Log.error(id, e.message); }
       emit();
     }));
-    if (generation !== state.compareGeneration) { finishInvalidatedCompare(); return; }
+    if (generation !== state.compareGeneration) { finishInvalidatedCompare(generation); return; }
     const mirroredSource = { 'basalam.com': 'basalam', 'digikala.com': 'digikala_shop', 'snappshop.ir': 'snappshop', 'tapsi.shop': 'tapsi_shop' };
     let removedDuplicates = 0, removedUnverified = 0;
     state.offers = state.offers.filter(offer => {
@@ -350,12 +353,17 @@ const App = (() => {
   // Switch the matched Torob product (e.g. another colour/model variant) without re-running other sources.
   async function pickCandidate(key) {
     const p = state.product, st = state.sources.torob; if (!p || !st || state.running) return;
+    const generation = ++state.compareGeneration; activeCompareGeneration = generation;
     state.running = true; emit();
     try {
       const r = await Sources.torob.fetch(p, { query: st.query, pickKey: key });
+      if (generation !== state.compareGeneration) { finishInvalidatedCompare(generation); return; }
       state.offers = state.offers.filter(o => o.sourceId !== 'torob').concat(r.offers);
       state.sources.torob = { ...st, status: r.status, count: r.offers.length, note: r.note, candidates: r.candidates, chosenKey: r.chosenKey || key, ts: Date.now(), error: '' };
-    } catch (e) { state.sources.torob = { ...st, status: 'error', error: e.message }; Log.error('torob', e.message); }
+    } catch (e) {
+      if (generation !== state.compareGeneration) { finishInvalidatedCompare(generation); return; }
+      state.sources.torob = { ...st, status: 'error', error: e.message }; Log.error('torob', e.message);
+    }
     state.running = false; emit();
   }
   function setManualPrice(n) {

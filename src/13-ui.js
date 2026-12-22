@@ -301,7 +301,7 @@ svg text{font-family:inherit}
 @media(max-width:380px){.tabs{gap:4px;padding-inline:6px}.tab-main{gap:2px}.tab{font-size:9.5px;padding-inline:1px}.tab.on{padding-inline:1px}.body{padding:10px}.history-toolbar{align-items:flex-start;flex-direction:column}.watch-target-controls input{width:108px!important}.collection-icon-choice{width:34px;height:34px}}
 @media(prefers-reduced-motion:reduce){.tab,.tab-icon,.tab-label,.switch-track,.switch-track:after,.collection-pill,.collection-icon-choice{transition:none}}
 `;
-  let host, root, S, feedbackDraftKey = '', feedbackDraftReason = '', feedbackDraftOwner = '';
+  let host, root, S, panelOpen = false, feedbackDraftKey = '', feedbackDraftReason = '', feedbackDraftOwner = '';
   const $ = s => root.querySelector(s);
   const ICON_VIEWBOXES = { toman: '0 0 14 16' };
   const icon = (name, size = 16, extraClass = '') => {
@@ -959,6 +959,7 @@ svg text{font-family:inherit}
 
 
   function applyPos() {
+    if (!host) return;
     const pos = Store.get().settings.pos || { right: 16, bottom: 16 };
     const vw = innerWidth, vh = innerHeight; const r = host.getBoundingClientRect();
     let { left, top } = pos.left != null ? pos : { left: vw - (r.width || 150) - pos.right, top: vh - (r.height || 40) - pos.bottom };
@@ -966,6 +967,7 @@ svg text{font-family:inherit}
     host.style.left = left + 'px'; host.style.top = top + 'px'; host.style.right = 'auto'; host.style.bottom = 'auto';
   }
   function setOpen(o) {
+    panelOpen = !!o;
     $('#panel').classList.toggle('open', o); $('#pill').style.display = o ? 'none' : 'inline-flex';
     $('#pill').setAttribute('aria-expanded', String(o));
     if (o) { App.refreshProduct(); } requestAnimationFrame(applyPos);
@@ -1010,7 +1012,7 @@ svg text{font-family:inherit}
     makeDraggable(hdr, { ignore: '.x' }); makeDraggable(pill, { onTap: () => setOpen(true) });
     $('#wide').onclick = () => { const st = Store.get().settings; st.wide = !st.wide; Store.save(); render(); requestAnimationFrame(applyPos); };
     $('#body').addEventListener('scroll', () => { const t = $('#body').scrollTop, pn = $('#panel'); if (t > 60) pn.classList.add('compact'); else if (t < 8) pn.classList.remove('compact'); });
-    $('#min').onclick = () => setOpen(false); $('#close').onclick = () => { host.style.display = 'none'; };
+    $('#min').onclick = () => setOpen(false); $('#close').onclick = () => setOpen(false);
     root.addEventListener('click', async e => {
       const offerLink = e.target.closest('a[data-offer-link]');
       if (offerLink && e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
@@ -1211,21 +1213,29 @@ svg text{font-family:inherit}
 
   function mount() {
     if (document.getElementById(HOST_ID)) return;           // the single-panel guarantee
+    removeEventListener('resize', onResize);
     S = App.state; S.tab = Store.get().settings.tab || 'compare'; S.table = !!Store.get().settings.table; host = document.createElement('div'); host.id = HOST_ID; document.documentElement.appendChild(host);
+    host.style.setProperty('display', 'block', 'important');
+    host.style.setProperty('position', 'fixed', 'important');
+    host.style.setProperty('z-index', '2147483646', 'important');
     root = host.attachShadow({ mode: 'open' });
     root.innerHTML = `<style>${CSS}</style><div class="wrap dark"><button type="button" id="pill" aria-label="بازکردن پنل تخفیف‌سنج" aria-expanded="false" title="تخفیف‌سنج — بکشید تا جابه‌جا شود (Alt+Shift+G)">${icon('tag')}<span>تخفیف‌سنج</span></button>
       <section id="panel"><header><div class="brand">تخفیف‌سنج</div><button type="button" class="x x3" id="wide" title="عریض‌کردن پنل" aria-label="عریض‌کردن پنل">${icon('expand')}</button><button type="button" class="x x2" id="min" title="جمع‌کردن پنل" aria-label="جمع‌کردن پنل">${icon('minus')}</button><button type="button" class="x" id="close" title="بستن پنل" aria-label="بستن پنل">${icon('close')}</button></header>
       <div class="hero"><div class="hero-main"><div class="name" id="name"></div><div class="price" id="price"></div></div><div class="meta" id="meta"></div></div>
       <div class="workspace"><nav class="tabs" id="tabs" role="group" aria-label="بخش‌های اصلی"></nav><div class="body" id="body" role="tabpanel"></div></div>
       </section></div>`;
-    bind(); App.on(queueAppRender); render(); requestAnimationFrame(applyPos);
-    addEventListener('resize', () => { applyPos(); positionTabIndicator(); });
+    bind(); App.on(queueAppRender); render();
+    if (panelOpen) { $('#panel').classList.add('open'); $('#pill').style.display = 'none'; $('#pill').setAttribute('aria-expanded', 'true'); }
+    requestAnimationFrame(applyPos);
+    addEventListener('resize', onResize);
   }
+
+  function onResize() { if (host && root) { applyPos(); positionTabIndicator(); } }
   const toggle = () => {
     if (!host) return false;
     if (host.style.display === 'none') { host.style.display = ''; setOpen(true); return true; }
     setOpen(!$('#panel').classList.contains('open')); return true;
   };
-  const unmount = () => { const h = document.getElementById(HOST_ID); if (h) h.remove(); host = root = null; };
+  const unmount = () => { const h = document.getElementById(HOST_ID); if (h) h.remove(); removeEventListener('resize', onResize); host = root = null; panelOpen = false; };
   return { mount, unmount, render, setOpen, toggle, HOST_ID };
 })();

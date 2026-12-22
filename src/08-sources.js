@@ -13,6 +13,14 @@ const Sources = (() => {
   // matching, deduplication, and the visible candidate title.
   const candidateTitle = r => [r?.name1, r?.name2].filter(Boolean).join(' ')
     .replace(/\bVAR[\s._-]*\d+\b/gi, ' ').replace(/\s+/g, ' ').trim();
+  function manualTerms(raw) {
+    const original = String(raw || '').trim();
+    if (!original) return [];
+    const normalized = U.digits(original).replace(/[يى]/g, 'ی').replace(/ك/g, 'ک').replace(/[\u200c\u200e\u200f]/g, ' ').replace(/\s+/g, ' ').trim();
+    const codes = Match.modelCodes(original), brands = Match.brandFamilies(original);
+    const focused = codes.length && brands.length === 1 ? [Match.brandLabel(brands[0]), ...codes].join(' ') : '';
+    return [...new Set([original, focused || normalized].filter(Boolean))].slice(0, 2);
+  }
   // Origin is a forbidden header for GM requests; cookies are sent (anonymous:false) so Digikala's CDN accepts the call; page fetch is the fallback.
   const DK_OPTS = { referer: DK_REF, headers: { 'x-web-client': 'desktop', 'x-web-client-id': 'web' }, anonymous: false, pageFetchFallback: true };
   // Torob can attach an unrelated marketplace page to an otherwise relevant base product.
@@ -41,17 +49,19 @@ const Sources = (() => {
     // Search high-signal terms first. Long page headings commonly append dimensions,
     // package contents and marketing copy, which makes exact marketplace search worse.
     queries(prod, override) {
-      if (override) return [override.trim()];
+      if (override) return manualTerms(override);
       const t = torob.titles(prod), codes = [...new Set(t.flatMap(Match.modelCodes))];
       const en = (prod.altTitles || []).find(x => /^[\x00-\x7F\s]+$/.test(x));
       const core = Extract.coreTitle(prod.title) || prod.title || '';
       const codeQuery = codes.slice().sort((a, b) => b.length - a.length)[0] || '';
       const searchTokens = text => U.tokens(text).filter(token => !/^\d+ch$/i.test(token));
-      const prefix = searchTokens(core).filter(x => !codes.includes(x) && !SEARCH_QUERY_NOISE.has(x)).slice(0, 5).join(' ');
+      const prefix = searchTokens(core).filter(x => !codes.some(code => x.length >= 2 && code.includes(x)) && !SEARCH_QUERY_NOISE.has(x)).slice(0, 5).join(' ');
       const focused = [prefix, codes.join(' ')].filter(Boolean).join(' ');
       const shortEnglish = en ? Extract.coreTitle(en) : '';
       const aliases = Array.isArray(prod.brandAliases) ? prod.brandAliases : [prod.brandAliases];
-      const searchableBrand = [prod.brandEn, ...aliases, prod.brand].find(x => /[a-z]/i.test(String(x || '')));
+      const knownBrands = Match.brandFamilies(core);
+      const shortCodeBrand = codeQuery.length <= 3 && knownBrands.length === 1 ? Match.brandLabel(knownBrands[0]) : '';
+      const searchableBrand = [prod.brandEn, ...aliases, prod.brand].find(x => /[a-z]/i.test(String(x || ''))) || shortCodeBrand;
       const brandCodeQuery = searchableBrand && codeQuery ? `${String(searchableBrand).trim()} ${codeQuery}` : '';
       const candidates = codes.length
         ? [brandCodeQuery, focused, ...(brandCodeQuery ? [] : [codeQuery]), core, shortEnglish]
@@ -222,7 +232,11 @@ const Sources = (() => {
       const responses = [];
       for (let index = 0; index < qs.length; index++) {
         const q = qs[index];
-        try { responses.push({ q, index, res: await torob.search(q) }); }
+        try {
+          const res = await torob.search(q);
+          responses.push({ q, index, res });
+          if (freeSearch && res.results.some(row => row?.random_key && Number(row.price) > 0 && !row.is_adv && freeSearchMatch(query, torob.candidateTitle(row)).ok)) break;
+        }
         catch (error) {
           responses.push({ q, index, error });
           if (error.status === 490 || error.torobCooldown) {
@@ -365,7 +379,7 @@ const Sources = (() => {
     zanjan: { label: 'زنجان', lat: 36.6736, lng: 48.4787 }
   };
   const searchTerms = (prod, override) => {
-    if (override) return [String(override).trim()].filter(Boolean);
+    if (override) return manualTerms(override);
     const codes = [...new Set(torob.titles(prod).flatMap(Match.modelCodes))];
     // A model-only query such as "B60" pollutes marketplace results. Prefer the focused
     // brand/type + model query, then the complete product title as a second pass.
@@ -436,7 +450,7 @@ const Sources = (() => {
     return matches.sort((a, b) => Number(b.ok) - Number(a.ok) || b.score - a.score)[0] || Match.evaluate(prod.title || '', title, options);
   }
   function freeSearchMatch(query, title) {
-    const queryTokens = U.tokens(query), titleTokens = U.tokens(title);
+    const queryTokens = Match.searchTokens(query), titleTokens = Match.searchTokens(title);
     if (!queryTokens.length || !titleTokens.length) return { ok: false, score: 0, level: 'low', flags: [], reasons: [] };
     const queryCodes = Match.modelCodes(query), titleCodes = Match.modelCodes(title);
     const codeCompatible = (a, b) => a === b || (Math.min(a.length, b.length) >= 4 && (a.endsWith(b) || b.endsWith(a)));
@@ -781,6 +795,7 @@ const Sources = (() => {
           }
           else { rejected++; if (!freeSearch && row?.title && nearMiss.length < 3) nearMiss.push({ title: row.title, reason: marketMatchReason(prod, row.title) }); }
         }
+        if (freeSearch && offers.length) break;
       }
       if (rejected && nearMiss.length) Log.info('snappshop', U.toFa(rejected) + ' نتیجه رد شد؛ نمونه: «' + nearMiss[0].title + '» · ' + nearMiss[0].reason);
       return marketResult(offers, tried, rejected, freeSearch ? [] : nearMiss,
@@ -808,7 +823,7 @@ const Sources = (() => {
     },
     async fetch(prod, { query, freeSearch = false } = {}) {
       const tried = [], offers = [], nearMiss = []; let rejected = 0;
-      const queries = query ? [String(query).trim()].filter(Boolean) : searchTerms(prod).slice(0, 2);
+      const queries = searchTerms(prod, query).slice(0, 2);
       for (const q of queries) {
         tried.push(q);
         const rows = await digikalaShop.search(q);
@@ -823,12 +838,13 @@ const Sources = (() => {
           const offer = mapMarketOffer(prod, product, {
             sourceId: 'digikala_shop', title, price, priceFactor: 0.1,
             seller: variant.seller?.title || 'دیجی‌کالا', sellerUrl: link || (id ? `https://www.digikala.com/product/dkp-${encodeURIComponent(id)}/` : ''),
-            allowedHosts: ['digikala.com'], dataSource: 'digikala:discovery/search', freeSearch, query: q, detailRow: detailsRow,
+            allowedHosts: ['digikala.com'], dataSource: 'digikala:discovery/search', freeSearch, query: query || q, detailRow: detailsRow,
             offerDetails: { stockInfo: ['موجود'] }
           });
           if (offer) offers.push(offer);
           else { rejected++; if (!freeSearch && title && nearMiss.length < 3) nearMiss.push({ title, reason: marketMatchReason(prod, title) }); }
         }
+        if (freeSearch && offers.length) break;
       }
       return marketResult(offers, tried, rejected, freeSearch ? [] : nearMiss,
         freeSearch && !offers.length ? `در دیجی‌کالا نتیجه‌ای برای «${query}» پیدا نشد` : 'قیمت مستقیم دیجی‌کالا');
@@ -849,7 +865,7 @@ const Sources = (() => {
     },
     async fetch(prod, { query, freeSearch = false } = {}) {
       const tried = [], offers = [], nearMiss = []; let rejected = 0;
-      const queries = query ? [String(query).trim()].filter(Boolean) : searchTerms(prod).slice(0, 2);
+      const queries = searchTerms(prod, query).slice(0, 2);
       for (const q of queries) {
         tried.push(q);
         const rows = await tapsiShop.search(q);
@@ -862,7 +878,7 @@ const Sources = (() => {
             product.shippingByVendorBadge?.title, item?.shippingByVendorBadge?.title].map(value => String(value || '').trim()).filter(Boolean))];
           const offer = mapMarketOffer(prod, product, {
             sourceId: 'tapsi_shop', title, price: product.finalPrice, seller: store.name || 'تپسی‌شاپ', sellerUrl: link,
-            allowedHosts: ['tapsi.shop'], dataSource: 'tapsi:SearchView', freeSearch, query: q,
+            allowedHosts: ['tapsi.shop'], dataSource: 'tapsi:SearchView', freeSearch, query: query || q,
             variantEvidence: [product.slug, product.color, product.colorName, product.variantTitle].filter(value => typeof value === 'string').join(' '),
             detailRow: { ...item, ...product }, offerDetails: {
               shippingInfo: deliveryBadges.map(value => `روش اعلام‌شدهٔ تپسی‌شاپ: ${value}`),
@@ -872,6 +888,7 @@ const Sources = (() => {
           if (offer) offers.push(offer);
           else { rejected++; if (!freeSearch && title && nearMiss.length < 3) nearMiss.push({ title, reason: marketMatchReason(prod, title, [product.slug, product.color, product.colorName, product.variantTitle].filter(value => typeof value === 'string').join(' ')) }); }
         }
+        if (freeSearch && offers.length) break;
       }
       return marketResult(offers, tried, rejected, freeSearch ? [] : nearMiss,
         freeSearch && !offers.length ? `در تپسی‌شاپ نتیجه‌ای برای «${query}» پیدا نشد` : 'قیمت‌های جست‌وجوی تپسی‌شاپ');

@@ -283,16 +283,17 @@ test('UI: one host, removed footer credit chips stay absent, and tamper banner a
   assert.ok(root.querySelector('.body').innerHTML.includes('تغییر داده شده')); w.close();
 });
 
-test('UI: closing with X can be reopened from the extension toggle without reloading the page', async () => {
+test('UI: closing with X leaves the floating button available for reopening', async () => {
   const chromeMock = makeBus();
   wireBackground(chromeMock, fetchRouter([]));
   const { w, api } = makeContentEnv(BUYBOX, chromeMock);
   await api.Store.ready; api.UI.mount();
   const host = w.document.getElementById('ghafel-pro-host'), root = host.shadowRoot;
   root.getElementById('close').click();
-  assert.equal(host.style.display, 'none');
-  assert.equal(api.UI.toggle(), true);
   assert.notEqual(host.style.display, 'none');
+  assert.equal(root.getElementById('panel').classList.contains('open'), false);
+  assert.notEqual(root.getElementById('pill').style.display, 'none');
+  root.getElementById('pill').click();
   assert.equal(root.getElementById('panel').classList.contains('open'), true);
   w.close();
 });

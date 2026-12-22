@@ -1,6 +1,55 @@
 import test from 'node:test'; import assert from 'node:assert/strict';
 import { makeEnv, J } from './test-env.mjs';
 
+test('panel lifecycle: survives transient markup loss and respects navigation and manual opening', () => {
+  const { api, w } = makeEnv();
+  const lifecycle = api.PanelLifecycle.create();
+  assert.equal(lifecycle.observe('/product/1', true), true);
+  assert.equal(lifecycle.observe('/product/1', false), true);
+  assert.equal(lifecycle.observe('/product/1', false), true);
+  assert.equal(lifecycle.observe('/listing', false), true);
+  assert.equal(lifecycle.observe('/listing', false), false);
+  lifecycle.pin('/listing');
+  assert.equal(lifecycle.observe('/listing', false), true);
+  assert.equal(lifecycle.observe('/other', false), true);
+  assert.equal(lifecycle.observe('/other', false), false);
+  w.close();
+});
+
+test('UI: restores an open panel if the page removes the host', () => {
+  const { api, w } = makeEnv(); api.Store.load(); api.UI.mount(); api.UI.setOpen(true);
+  w.document.getElementById(api.UI.HOST_ID).remove(); api.UI.mount();
+  assert.ok(w.document.getElementById(api.UI.HOST_ID).shadowRoot.querySelector('#panel').classList.contains('open'));
+  api.UI.unmount(); w.close();
+});
+
+test('match: grouped phone storage and RAM and compound model codes remain distinct', () => {
+  const { api, w } = makeEnv();
+  const source = 'گوشی موبایل سامسونگ مدل Galaxy A07 4G ظرفیت 64 گیگابایت';
+  const same = 'گوشی سامسونگ (چین) A07 4G | حافظه 64 رم 4 گیگابایت Samsung Galaxy A07 4G (China) 64/4 GB';
+  assert.equal(api.Match.evaluate(source, same, { strict: true }).ok, true);
+  assert.equal(api.Match.evaluate(source, same.replaceAll('64', '128'), { strict: true }).ok, false);
+  const cable = 'کابل شارژ باسئوس مدل CATKLF-AL01 طول ۱ متر';
+  assert.equal(api.Match.evaluate(cable, 'کابل شارژ بیسوس مدل CATKLF-AL01 طول ۱ متر', { strict: true }).ok, true);
+  assert.equal(api.Match.evaluate(cable, 'کابل شارژ بیسوس مدل CATKLF-ALG1 طول ۱ متر', { strict: true }).ok, false);
+  w.close();
+});
+
+test('manual search: a newer query wins over a slower previous response', async () => {
+  const { api, w } = makeEnv(); const db = api.Store.load();
+  for (const id of Object.keys(db.settings.sources)) db.settings.sources[id] = id === 'torob';
+  api.App.state.product = api.Model.product({ title: 'محصول', host: 'example.com', url: 'https://example.com/product/1', id: '1' });
+  const pending = new Map();
+  api.Sources.registry.torob.fetch = (_, options) => new Promise(resolve => pending.set(options.query, resolve));
+  const first = api.App.runCompare({ query: 'اول', freeSearch: true });
+  const second = api.App.runCompare({ query: 'دوم', freeSearch: true });
+  pending.get('دوم')({ status: 'ok', offers: [{ seller: 'دوم' }] }); await second;
+  pending.get('اول')({ status: 'ok', offers: [{ seller: 'اول' }] }); await first;
+  assert.equal(api.App.state.searchQuery, 'دوم');
+  assert.deepEqual(Array.from(api.App.state.offers, offer => offer.seller), ['دوم']);
+  assert.equal(api.App.state.running, false); w.close();
+});
+
 test('Jalali -> Gregorian matches jdatetime for 1395..1415 (every day)', () => {
   const { api } = makeEnv(); const fx = J('fx_jalali.json'); let n = 0;
   for (const [j, g] of Object.entries(fx)) { const t = api.U.jalaliToTime(j); assert.equal(api.U.isoDay(t), g, j); n++; }

@@ -17,7 +17,7 @@ const CONTENT = [
   [SRC, '01-util.js'], [SRC, '02-log.js'], [SRC, '05-model.js'], [SRC, '06-extract.js'], [SRC, '07-match.js'],
   [EXT, '02-store-content.js'], [EXT, '03-net-content.js'],
   [SRC, '08-sources.js'], [SRC, '09-analysis.js'], [SRC, '10-app.js'], [EXT, '04-alerts-client.js'],
-  [SRC, '12-export.js'], [SRC, '12-icons.js'], [SRC, '13-ui.js'], [EXT, '05-main-ext.js']
+  [SRC, '12-export.js'], [SRC, '12-icons.js'], [SRC, '13-ui.js'], [SRC, '14-panel-lifecycle.js'], [EXT, '05-main-ext.js']
 ];
 const BACKGROUND = [
   [SRC, '00-network.js'],
@@ -25,6 +25,7 @@ const BACKGROUND = [
   [EXT, '11-net-bg.js'], [EXT, '10-store-bg.js'], [SRC, '08-sources.js'], [EXT, '12-alerts-bg.js'], [EXT, '13-tab-routing-bg.js'], [EXT, '99-background.js']
 ];
 
+fs.mkdirSync(path.join(root, 'dist'), { recursive: true });
 fs.writeFileSync(path.join(root, 'dist', 'content.readable.js'), HEADER + `(function(){\n'use strict';\n${bundle(CONTENT)}\nMain.init();\n})();\n`);
 fs.writeFileSync(path.join(root, 'dist', 'background.readable.js'), HEADER + `(function(){\n'use strict';\n${bundle(BACKGROUND)}\n})();\n`);
 fs.writeFileSync(path.join(root, 'dist', 'content.test.js'), `(function(){\n'use strict';\n${bundle(CONTENT)}\nreturn {Ext,CreditGuard,U,Log,Model,Extract,Match,Store,Net,Sources,Analysis,App,Alerts,Exporter,UI,Main};\n})()`);

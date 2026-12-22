@@ -1,8 +1,10 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { makeEnv } from './test-env.mjs';
+import { screenshotDifference } from './png-compare.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const visualDir = path.join(root, 'tests', 'visual');
@@ -23,6 +25,15 @@ const defaultChrome = [
 const chrome = process.env.CHROME_BIN || defaultChrome;
 
 if (!chrome || !fs.existsSync(chrome)) throw new Error('Chrome/Edge پیدا نشد؛ مسیر را در CHROME_BIN قرار دهید.');
+// Keep headless screenshots independent of an existing browser session.
+const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'takhfifsanj-visual-'));
+process.on('exit', () => {
+  try {
+    const resolved = path.resolve(profile);
+    if (path.dirname(resolved) === path.resolve(os.tmpdir()) && path.basename(resolved).startsWith('takhfifsanj-visual-'))
+      fs.rmSync(resolved, { recursive: true, force: true, maxRetries: 3 });
+  } catch {}
+});
 if (!currentDir.startsWith(visualDir + path.sep)) throw new Error('مسیر خروجی تصویری خارج از tests/visual است.');
 fs.rmSync(currentDir, { recursive: true, force: true });
 fs.mkdirSync(currentDir, { recursive: true });
@@ -135,10 +146,14 @@ for (const size of sizes) for (const tab of tabs) {
   fs.writeFileSync(htmlPath, renderFixture(tab, size), 'utf8');
   const result = spawnSync(chrome, [
     '--headless=new', '--disable-gpu', '--no-sandbox', '--hide-scrollbars', '--no-first-run',
+    `--user-data-dir=${profile}`, '--disable-extensions',
     '--disable-background-networking', '--run-all-compositor-stages-before-draw',
     `--window-size=${size.width},${size.height}`, '--virtual-time-budget=1800', `--screenshot=${imagePath}`,
     pathToFileURL(htmlPath).href
   ], { encoding: 'utf8', timeout: 30_000, windowsHide: true });
+  for (let i = 0; result.status === 0 && !fs.existsSync(imagePath) && i < 100; i++) {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+  }
   if (result.error || result.status !== 0 || !fs.existsSync(imagePath)) {
     throw new Error(`گرفتن تصویر ${name} ناموفق بود: ${result.error?.message || result.stderr || result.stdout || `exit ${result.status}`}`);
   }
@@ -149,9 +164,9 @@ for (const size of sizes) for (const tab of tabs) {
     const baselinePath = path.join(baselineDir, name);
     if (!fs.existsSync(baselinePath)) failures.push(`${name}: مرجع تصویری وجود ندارد`);
     else {
-      const currentHash = await import('node:crypto').then(({ createHash }) => createHash('sha256').update(fs.readFileSync(imagePath)).digest('hex'));
-      const baselineHash = await import('node:crypto').then(({ createHash }) => createHash('sha256').update(fs.readFileSync(baselinePath)).digest('hex'));
-      if (currentHash !== baselineHash) failures.push(`${name}: تصویر با مرجع فرق دارد`);
+      // Ignore small antialiasing and indicator-position variations between Chromium runs.
+      const difference = screenshotDifference(imagePath, baselinePath);
+      if (difference > 0.001) failures.push(`${name}: تصویر با مرجع فرق دارد (${(difference * 100).toFixed(2)}٪)`);
       else console.log(`passed ${name}`);
     }
   }

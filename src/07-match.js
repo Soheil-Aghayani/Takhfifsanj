@@ -12,8 +12,11 @@ const Match = (() => {
   function modelCodes(raw) {
     const t = U.digits(raw).replace(/[ـ]/g, '');
     const out = new Set();
-    const re = /[A-Za-z]+[A-Za-z0-9]*?[\s\/\-_.]?\d+[A-Za-z0-9]*|(?<![\d.])\d+[\s]?[A-Za-z]+[A-Za-z0-9]*/g; let m;
-    while ((m = re.exec(t))) { const c = m[0].toLowerCase().replace(/[^a-z0-9]/g, ''); if (c.length >= 3 && /[a-z]/.test(c) && /\d/.test(c) && !/^spf\d+(?:\.\d+)?$/.test(c)) out.add(c); }
+    const re = /\b[A-Za-z]{2,}[A-Za-z0-9]*[\/\-_.][A-Za-z0-9]*\d+[A-Za-z0-9]*|[A-Za-z]+[A-Za-z0-9]*?[\s\/\-_.]?\d+[A-Za-z0-9]*|(?<![\d.])\d+[\s]?[A-Za-z]+[A-Za-z0-9]*/g; let m;
+    while ((m = re.exec(t))) {
+      const c = m[0].toLowerCase().replace(/[^a-z0-9]/g, '');
+      if (c.length >= 3 && /[a-z]/.test(c) && /\d/.test(c) && !/^(?:spf\d+|\d+(?:gb|tb|mb|ml|kg|gr|cm|mm|mah|inch|hz|w|g))$/.test(c)) out.add(c);
+    }
     const numericModel = /(?:مدل|model)\s*[:#-]?\s*(\d{3,6})(?![A-Za-z0-9])/gi;
     while ((m = numericModel.exec(t))) out.add(m[1]);
     return [...out];
@@ -43,7 +46,7 @@ const Match = (() => {
     }
     return values;
   }
-  const SPEC_LABELS = { length: 'طول' };
+  const SPEC_LABELS = { length: 'طول', storage: 'حافظهٔ داخلی', ram: 'رم', network: 'نسل شبکه' };
   const BRAND_FAMILIES = [
     ['romoss', ['romoss', 'روموس', 'رومس']], ['baseus', ['baseus', 'باسئوس', 'بیسوس']],
     ['sadoer', ['sadoer', 'سادور', 'سادوئر']],
@@ -53,7 +56,7 @@ const Match = (() => {
     ['apple', ['apple', 'اپل']], ['huawei', ['huawei', 'هواوی']],
     ['ugreen', ['ugreen', 'یوگرین']], ['ldnio', ['ldnio', 'الدینیو']],
     ['prime', ['prime', 'پرایم']], ['defacto', ['defacto', 'دفکتو', 'دفاکتو']],
-    ['hoco', ['hoco', 'هوکو']], ['borofone', ['borofone', 'بروفون']]
+    ['hoco', ['hoco', 'هوکو']], ['borofone', ['borofone', 'بروفون']], ['my', ['مای', 'my']]
   ];
   const PRODUCT_TYPES = [
     ['sun-care', ['ضد آفتاب', 'ضدآفتاب', 'sunscreen', 'sunblock']],
@@ -78,6 +81,15 @@ const Match = (() => {
     const text = ' ' + U.normalize(raw) + ' ', normalized = U.normalize(phrase);
     return !!normalized && text.includes(' ' + normalized + ' ');
   };
+  function searchTokens(raw) {
+    let text = ' ' + U.normalize(raw) + ' ';
+    const aliases = BRAND_FAMILIES.flatMap(([id, names]) => names.map(name => [U.normalize(name), id]));
+    const words = [...aliases, ['گوشی موبایل', 'phone'], ['گوشی', 'phone'], ['موبایل', 'phone'], ['smartphone', 'phone'],
+      ['فلوئیدی', 'فلوئید'], ['فلویید', 'فلوئید'], ['بلوتوثی', 'بلوتوث'], ['ضدآفتاب', 'ضد آفتاب'], ['sunscreen', 'ضد آفتاب'], ['بی رنگ', 'invisible'], ['نامرئی', 'invisible']];
+    for (const [from, to] of words.sort((a, b) => b[0].length - a[0].length)) text = text.split(' ' + from + ' ').join(' ' + to + ' ');
+    text = text.replace(/(\d+)\s+(گیگابایت|گیگ|gb|میلی لیتر|ml)(?=\s)/g, (_, n, unit) => n + (/^(گیگابایت|گیگ|gb)$/.test(unit) ? 'gb' : 'ml'));
+    return [...new Set(text.trim().split(/\s+/).filter(token => token && !U.STOP.has(token) && !['model', 'ظرفیت'].includes(token)))];
+  }
   function brandFamilies(raw) {
     const text = ' ' + U.normalize(raw) + ' ';
     return BRAND_FAMILIES.filter(([, aliases]) => aliases.some(alias => text.includes(' ' + U.normalize(alias) + ' '))).map(([id]) => id);
@@ -119,6 +131,22 @@ const Match = (() => {
     while ((match = spf.exec(t))) (out.spf ||= new Set()).add(Number(match[1]));
     const lengths = lengthValues(raw);
     if (lengths.size) out.length = lengths;
+    // Titles often use «64/4 GB» or «حافظه 64 رم 4» for storage and RAM.
+    const original = U.digits(raw).replace(/[\u200c\u200e\u200f]/g, ' ');
+    const network = [...original.matchAll(/\b([345])g\b/gi)].map(match => Number(match[1]));
+    if (network.length) out.network = new Set(network);
+    if (/(?:\b(?:gb|tb|ram|rom|storage)\b|گیگ|ترابایت|گوشی|موبایل|حافظه|رم)/i.test(original)) {
+      const add = (key, value) => { const n = Number(value); if (n > 0 && n <= 16384) (out[key] ||= new Set()).add(n); };
+      const pair = original.match(/(?:^|\D)(\d{1,5})\s*\/\s*(\d{1,5})\s*(?:gb|گیگابایت|گیگ)(?![a-z])/i);
+      if (pair) { add('storage', Math.max(+pair[1], +pair[2])); add('ram', Math.min(+pair[1], +pair[2])); }
+      const labels = [['storage', /(?:حافظه(?:\s*داخلی)?|storage|\brom\b)\s*[:：-]?\s*(\d{1,5})(?!\d)/gi], ['ram', /(?:\bram\b|رم)\s*[:：-]?\s*(\d{1,5})(?!\d)/gi]];
+      for (const [key, pattern] of labels) { let match; while ((match = pattern.exec(original))) add(key, match[1]); }
+      for (const value of out.storage || []) add('gb', value);
+      for (const value of out.ram || []) add('gb', value);
+      if (!out.storage && !out.ram && out.gb?.size === 1 && /گوشی|موبایل|phone|galaxy|iphone/i.test(original)) {
+        const [value] = out.gb; if (value >= 16) add('storage', value);
+      }
+    }
     return out;
   }
   function specCompatibility(src, cand) {
@@ -133,7 +161,7 @@ const Match = (() => {
     }
     return { ok: conflicts.length === 0, missing, conflicts, expected, found };
   }
-  const EVIDENCE_LABELS = { length: 'طول', ml: 'حجم', l: 'حجم', gb: 'ظرفیت', tb: 'ظرفیت', kg: 'وزن', g: 'وزن', mah: 'ظرفیت باتری', w: 'توان', inch: 'اندازه', cm: 'اندازه', mm: 'اندازه', channel: 'کانال', spf: 'شاخص SPF' };
+  const EVIDENCE_LABELS = { length: 'طول', storage: 'حافظهٔ داخلی', ram: 'رم', network: 'نسل شبکه', ml: 'حجم', l: 'حجم', gb: 'ظرفیت', tb: 'ظرفیت', kg: 'وزن', g: 'وزن', mah: 'ظرفیت باتری', w: 'توان', inch: 'اندازه', cm: 'اندازه', mm: 'اندازه', channel: 'کانال', spf: 'شاخص SPF' };
   const EVIDENCE_UNITS = { ml: 'میلی‌لیتر', l: 'لیتر', gb: 'گیگابایت', tb: 'ترابایت', kg: 'کیلوگرم', g: 'گرم', mah: 'میلی‌آمپر‌ساعت', w: 'وات', inch: 'اینچ', cm: 'سانتی‌متر', mm: 'میلی‌متر', channel: 'کاناله', spf: '' };
   const BRAND_LABELS = { romoss: 'Romoss', baseus: 'Baseus', sadoer: 'Sadoer', hiska: 'Hiska', onikuma: 'Onikuma', mcdodo: 'Mcdodo', anker: 'Anker', xiaomi: 'Xiaomi', samsung: 'Samsung', apple: 'Apple', huawei: 'Huawei', ugreen: 'Ugreen', ldnio: 'LDNIO', prime: 'Prime', defacto: 'DeFacto', hoco: 'Hoco', borofone: 'Borofone' };
   const TYPE_LABELS = { 'sun-care': 'ضدآفتاب', headphones: 'هدفون', speakers: 'اسپیکر', cables: 'کابل', chargers: 'شارژر', 'power-banks': 'پاوربانک' };
@@ -184,8 +212,9 @@ const Match = (() => {
   function evaluate(src, cand, { strict = false, brandAliases = [], variantTitle = '' } = {}) {
     const reasons = [], flags = [];
     const base = baseline(src, cand);
-    const st = U.tokens(src), ct = U.tokens(cand), cn = U.normalize(cand), set = new Set(cn.split(' ')), cc = cn.replace(/\s+/g, '');
-    const sourceSet = new Set(st), sourceCompact = U.normalize(src).replace(/\s+/g, '');
+    const st = strict ? searchTokens(src) : U.tokens(src), ct = strict ? searchTokens(cand) : U.tokens(cand);
+    const cn = strict ? ct.join(' ') : U.normalize(cand), set = new Set(cn.split(' ')), cc = cn.replace(/\s+/g, '');
+    const sourceSet = new Set(st), sourceCompact = (strict ? st.join(' ') : U.normalize(src)).replace(/\s+/g, '');
     const cov = st.length ? st.filter(t => set.has(t) || (t.length >= 4 && cc.includes(t))).length / st.length : 0;
     const precision = ct.length ? ct.filter(t => sourceSet.has(t) || (t.length >= 4 && sourceCompact.includes(t))).length / ct.length : 0;
     const titleFit = cov + precision ? 2 * cov * precision / (cov + precision) : 0;
@@ -208,9 +237,10 @@ const Match = (() => {
     if (strict && conflict) return conflict;
     if (variantCheck.status === 'mismatch')
       return { ok: false, score: 0, level: 'low', reasons: ['رنگ نتیجه با رنگ انتخاب‌شدهٔ صفحه متفاوت است'], flags: ['variant-mismatch'] };
-    if (!base) return { ok: false, score: cov * 0.4, level: 'low', reasons: ['عدم تطبیق پایه (نام/توکن‌ها)'], flags: ['base-mismatch'] };
+    if (!(strict ? cov >= 0.5 : base)) return { ok: false, score: cov * 0.4, level: 'low', reasons: ['عدم تطبیق پایه (نام/توکن‌ها)'], flags: ['base-mismatch'] };
     if (conflict) return conflict;
-    if (strict && codes.some(code => /^\d{3}$|^[a-z]\d{2}$/i.test(code)) && cov < 0.8)
+    const sharedBrand = brandFamilies(src).some(id => brandFamilies(cand).includes(id));
+    if (strict && codes.some(code => /^\d{3}$|^[a-z]\d{2}$/i.test(code)) && cov < (sharedBrand ? 0.65 : 0.8))
       return { ok: false, score: +(cov * 0.4).toFixed(2), level: 'low', reasons: ['کد مدل کوتاه و مشترک است؛ شباهت بقیهٔ عنوان برای تأیید کافی نیست (' + Math.round(cov * 100) + '٪)'], flags: ['low-context'] };
     let model = codes.length ? found.length / codes.length : null;
     if (codes.length && found.length < codes.length) { flags.push('partial-model'); reasons.push('بخشی از کد مدل/ظرفیت تأیید نشد'); }
@@ -233,6 +263,6 @@ const Match = (() => {
     if (level === 'low') flags.push('suspicious');
     return { ok: true, score: +score.toFixed(2), level, reasons, flags };
   }
-  return { baseline, modelCodes, modelCodeMatch, specs, specCompatibility, brandFamilies, productTypes, colors, variantCompatibility, evaluate, evidence, broadenedQuery,
+  return { baseline, modelCodes, modelCodeMatch, specs, specCompatibility, brandFamilies, productTypes, colors, variantCompatibility, evaluate, evidence, broadenedQuery, searchTokens,
     formatSpec: formatEvidenceSpec, brandLabel: id => BRAND_LABELS[id] || id, typeLabel: id => TYPE_LABELS[id] || id, specLabel: unit => EVIDENCE_LABELS[unit] || unit };
 })();

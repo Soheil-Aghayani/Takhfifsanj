@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         تخفیف‌سنج
 // @namespace    ghafel-com-pro
-// @version      15.2.66
+// @version      15.2.70
 // @description  مقایسهٔ قیمت فروشندگان، تاریخچهٔ قیمت دیجی‌کالا، بازرس تخفیف، واچ‌لیست و هشدار قیمت
 // @author       GHAFEL_com (Original Creator)
 // @contributor  RealMahdi_a (Upgrade & Development)
@@ -24,7 +24,7 @@
 // @noframes
 // @run-at       document-idle
 // ==/UserScript==
-/* تخفیف‌سنج 15.2.66 — Original Creator: GHAFEL_com (https://t.me/GHAFEL_com) · Upgrade & Development: RealMahdi_a (https://t.me/RealMahdi_a) · Website: https://aqilistudio.ir/
+/* تخفیف‌سنج 15.2.70 — Original Creator: GHAFEL_com (https://t.me/GHAFEL_com) · Upgrade & Development: RealMahdi_a (https://t.me/RealMahdi_a) · Website: https://aqilistudio.ir/
    Built from readable modules in /src. The 8.7 engine logic is preserved in src/06-extract.js (extraction),
    src/07-match.js (baseline rule) and src/08-sources.js (Torob flow). */
 (function () {
@@ -764,8 +764,11 @@ const Match = (() => {
   function modelCodes(raw) {
     const t = U.digits(raw).replace(/[ـ]/g, '');
     const out = new Set();
-    const re = /[A-Za-z]+[A-Za-z0-9]*?[\s\/\-_.]?\d+[A-Za-z0-9]*|(?<![\d.])\d+[\s]?[A-Za-z]+[A-Za-z0-9]*/g; let m;
-    while ((m = re.exec(t))) { const c = m[0].toLowerCase().replace(/[^a-z0-9]/g, ''); if (c.length >= 3 && /[a-z]/.test(c) && /\d/.test(c) && !/^spf\d+(?:\.\d+)?$/.test(c)) out.add(c); }
+    const re = /\b[A-Za-z]{2,}[A-Za-z0-9]*[\/\-_.][A-Za-z0-9]*\d+[A-Za-z0-9]*|[A-Za-z]+[A-Za-z0-9]*?[\s\/\-_.]?\d+[A-Za-z0-9]*|(?<![\d.])\d+[\s]?[A-Za-z]+[A-Za-z0-9]*/g; let m;
+    while ((m = re.exec(t))) {
+      const c = m[0].toLowerCase().replace(/[^a-z0-9]/g, '');
+      if (c.length >= 3 && /[a-z]/.test(c) && /\d/.test(c) && !/^(?:spf\d+|\d+(?:gb|tb|mb|ml|kg|gr|cm|mm|mah|inch|hz|w|g))$/.test(c)) out.add(c);
+    }
     const numericModel = /(?:مدل|model)\s*[:#-]?\s*(\d{3,6})(?![A-Za-z0-9])/gi;
     while ((m = numericModel.exec(t))) out.add(m[1]);
     return [...out];
@@ -795,7 +798,7 @@ const Match = (() => {
     }
     return values;
   }
-  const SPEC_LABELS = { length: 'طول' };
+  const SPEC_LABELS = { length: 'طول', storage: 'حافظهٔ داخلی', ram: 'رم', network: 'نسل شبکه' };
   const BRAND_FAMILIES = [
     ['romoss', ['romoss', 'روموس', 'رومس']], ['baseus', ['baseus', 'باسئوس', 'بیسوس']],
     ['sadoer', ['sadoer', 'سادور', 'سادوئر']],
@@ -805,7 +808,7 @@ const Match = (() => {
     ['apple', ['apple', 'اپل']], ['huawei', ['huawei', 'هواوی']],
     ['ugreen', ['ugreen', 'یوگرین']], ['ldnio', ['ldnio', 'الدینیو']],
     ['prime', ['prime', 'پرایم']], ['defacto', ['defacto', 'دفکتو', 'دفاکتو']],
-    ['hoco', ['hoco', 'هوکو']], ['borofone', ['borofone', 'بروفون']]
+    ['hoco', ['hoco', 'هوکو']], ['borofone', ['borofone', 'بروفون']], ['my', ['مای', 'my']]
   ];
   const PRODUCT_TYPES = [
     ['sun-care', ['ضد آفتاب', 'ضدآفتاب', 'sunscreen', 'sunblock']],
@@ -830,6 +833,15 @@ const Match = (() => {
     const text = ' ' + U.normalize(raw) + ' ', normalized = U.normalize(phrase);
     return !!normalized && text.includes(' ' + normalized + ' ');
   };
+  function searchTokens(raw) {
+    let text = ' ' + U.normalize(raw) + ' ';
+    const aliases = BRAND_FAMILIES.flatMap(([id, names]) => names.map(name => [U.normalize(name), id]));
+    const words = [...aliases, ['گوشی موبایل', 'phone'], ['گوشی', 'phone'], ['موبایل', 'phone'], ['smartphone', 'phone'],
+      ['فلوئیدی', 'فلوئید'], ['فلویید', 'فلوئید'], ['بلوتوثی', 'بلوتوث'], ['ضدآفتاب', 'ضد آفتاب'], ['sunscreen', 'ضد آفتاب'], ['بی رنگ', 'invisible'], ['نامرئی', 'invisible']];
+    for (const [from, to] of words.sort((a, b) => b[0].length - a[0].length)) text = text.split(' ' + from + ' ').join(' ' + to + ' ');
+    text = text.replace(/(\d+)\s+(گیگابایت|گیگ|gb|میلی لیتر|ml)(?=\s)/g, (_, n, unit) => n + (/^(گیگابایت|گیگ|gb)$/.test(unit) ? 'gb' : 'ml'));
+    return [...new Set(text.trim().split(/\s+/).filter(token => token && !U.STOP.has(token) && !['model', 'ظرفیت'].includes(token)))];
+  }
   function brandFamilies(raw) {
     const text = ' ' + U.normalize(raw) + ' ';
     return BRAND_FAMILIES.filter(([, aliases]) => aliases.some(alias => text.includes(' ' + U.normalize(alias) + ' '))).map(([id]) => id);
@@ -871,6 +883,22 @@ const Match = (() => {
     while ((match = spf.exec(t))) (out.spf ||= new Set()).add(Number(match[1]));
     const lengths = lengthValues(raw);
     if (lengths.size) out.length = lengths;
+    // Titles often use «64/4 GB» or «حافظه 64 رم 4» for storage and RAM.
+    const original = U.digits(raw).replace(/[\u200c\u200e\u200f]/g, ' ');
+    const network = [...original.matchAll(/\b([345])g\b/gi)].map(match => Number(match[1]));
+    if (network.length) out.network = new Set(network);
+    if (/(?:\b(?:gb|tb|ram|rom|storage)\b|گیگ|ترابایت|گوشی|موبایل|حافظه|رم)/i.test(original)) {
+      const add = (key, value) => { const n = Number(value); if (n > 0 && n <= 16384) (out[key] ||= new Set()).add(n); };
+      const pair = original.match(/(?:^|\D)(\d{1,5})\s*\/\s*(\d{1,5})\s*(?:gb|گیگابایت|گیگ)(?![a-z])/i);
+      if (pair) { add('storage', Math.max(+pair[1], +pair[2])); add('ram', Math.min(+pair[1], +pair[2])); }
+      const labels = [['storage', /(?:حافظه(?:\s*داخلی)?|storage|\brom\b)\s*[:：-]?\s*(\d{1,5})(?!\d)/gi], ['ram', /(?:\bram\b|رم)\s*[:：-]?\s*(\d{1,5})(?!\d)/gi]];
+      for (const [key, pattern] of labels) { let match; while ((match = pattern.exec(original))) add(key, match[1]); }
+      for (const value of out.storage || []) add('gb', value);
+      for (const value of out.ram || []) add('gb', value);
+      if (!out.storage && !out.ram && out.gb?.size === 1 && /گوشی|موبایل|phone|galaxy|iphone/i.test(original)) {
+        const [value] = out.gb; if (value >= 16) add('storage', value);
+      }
+    }
     return out;
   }
   function specCompatibility(src, cand) {
@@ -885,7 +913,7 @@ const Match = (() => {
     }
     return { ok: conflicts.length === 0, missing, conflicts, expected, found };
   }
-  const EVIDENCE_LABELS = { length: 'طول', ml: 'حجم', l: 'حجم', gb: 'ظرفیت', tb: 'ظرفیت', kg: 'وزن', g: 'وزن', mah: 'ظرفیت باتری', w: 'توان', inch: 'اندازه', cm: 'اندازه', mm: 'اندازه', channel: 'کانال', spf: 'شاخص SPF' };
+  const EVIDENCE_LABELS = { length: 'طول', storage: 'حافظهٔ داخلی', ram: 'رم', network: 'نسل شبکه', ml: 'حجم', l: 'حجم', gb: 'ظرفیت', tb: 'ظرفیت', kg: 'وزن', g: 'وزن', mah: 'ظرفیت باتری', w: 'توان', inch: 'اندازه', cm: 'اندازه', mm: 'اندازه', channel: 'کانال', spf: 'شاخص SPF' };
   const EVIDENCE_UNITS = { ml: 'میلی‌لیتر', l: 'لیتر', gb: 'گیگابایت', tb: 'ترابایت', kg: 'کیلوگرم', g: 'گرم', mah: 'میلی‌آمپر‌ساعت', w: 'وات', inch: 'اینچ', cm: 'سانتی‌متر', mm: 'میلی‌متر', channel: 'کاناله', spf: '' };
   const BRAND_LABELS = { romoss: 'Romoss', baseus: 'Baseus', sadoer: 'Sadoer', hiska: 'Hiska', onikuma: 'Onikuma', mcdodo: 'Mcdodo', anker: 'Anker', xiaomi: 'Xiaomi', samsung: 'Samsung', apple: 'Apple', huawei: 'Huawei', ugreen: 'Ugreen', ldnio: 'LDNIO', prime: 'Prime', defacto: 'DeFacto', hoco: 'Hoco', borofone: 'Borofone' };
   const TYPE_LABELS = { 'sun-care': 'ضدآفتاب', headphones: 'هدفون', speakers: 'اسپیکر', cables: 'کابل', chargers: 'شارژر', 'power-banks': 'پاوربانک' };
@@ -936,8 +964,9 @@ const Match = (() => {
   function evaluate(src, cand, { strict = false, brandAliases = [], variantTitle = '' } = {}) {
     const reasons = [], flags = [];
     const base = baseline(src, cand);
-    const st = U.tokens(src), ct = U.tokens(cand), cn = U.normalize(cand), set = new Set(cn.split(' ')), cc = cn.replace(/\s+/g, '');
-    const sourceSet = new Set(st), sourceCompact = U.normalize(src).replace(/\s+/g, '');
+    const st = strict ? searchTokens(src) : U.tokens(src), ct = strict ? searchTokens(cand) : U.tokens(cand);
+    const cn = strict ? ct.join(' ') : U.normalize(cand), set = new Set(cn.split(' ')), cc = cn.replace(/\s+/g, '');
+    const sourceSet = new Set(st), sourceCompact = (strict ? st.join(' ') : U.normalize(src)).replace(/\s+/g, '');
     const cov = st.length ? st.filter(t => set.has(t) || (t.length >= 4 && cc.includes(t))).length / st.length : 0;
     const precision = ct.length ? ct.filter(t => sourceSet.has(t) || (t.length >= 4 && sourceCompact.includes(t))).length / ct.length : 0;
     const titleFit = cov + precision ? 2 * cov * precision / (cov + precision) : 0;
@@ -960,9 +989,10 @@ const Match = (() => {
     if (strict && conflict) return conflict;
     if (variantCheck.status === 'mismatch')
       return { ok: false, score: 0, level: 'low', reasons: ['رنگ نتیجه با رنگ انتخاب‌شدهٔ صفحه متفاوت است'], flags: ['variant-mismatch'] };
-    if (!base) return { ok: false, score: cov * 0.4, level: 'low', reasons: ['عدم تطبیق پایه (نام/توکن‌ها)'], flags: ['base-mismatch'] };
+    if (!(strict ? cov >= 0.5 : base)) return { ok: false, score: cov * 0.4, level: 'low', reasons: ['عدم تطبیق پایه (نام/توکن‌ها)'], flags: ['base-mismatch'] };
     if (conflict) return conflict;
-    if (strict && codes.some(code => /^\d{3}$|^[a-z]\d{2}$/i.test(code)) && cov < 0.8)
+    const sharedBrand = brandFamilies(src).some(id => brandFamilies(cand).includes(id));
+    if (strict && codes.some(code => /^\d{3}$|^[a-z]\d{2}$/i.test(code)) && cov < (sharedBrand ? 0.65 : 0.8))
       return { ok: false, score: +(cov * 0.4).toFixed(2), level: 'low', reasons: ['کد مدل کوتاه و مشترک است؛ شباهت بقیهٔ عنوان برای تأیید کافی نیست (' + Math.round(cov * 100) + '٪)'], flags: ['low-context'] };
     let model = codes.length ? found.length / codes.length : null;
     if (codes.length && found.length < codes.length) { flags.push('partial-model'); reasons.push('بخشی از کد مدل/ظرفیت تأیید نشد'); }
@@ -985,7 +1015,7 @@ const Match = (() => {
     if (level === 'low') flags.push('suspicious');
     return { ok: true, score: +score.toFixed(2), level, reasons, flags };
   }
-  return { baseline, modelCodes, modelCodeMatch, specs, specCompatibility, brandFamilies, productTypes, colors, variantCompatibility, evaluate, evidence, broadenedQuery,
+  return { baseline, modelCodes, modelCodeMatch, specs, specCompatibility, brandFamilies, productTypes, colors, variantCompatibility, evaluate, evidence, broadenedQuery, searchTokens,
     formatSpec: formatEvidenceSpec, brandLabel: id => BRAND_LABELS[id] || id, typeLabel: id => TYPE_LABELS[id] || id, specLabel: unit => EVIDENCE_LABELS[unit] || unit };
 })();
 
@@ -1006,6 +1036,14 @@ const Sources = (() => {
   // matching, deduplication, and the visible candidate title.
   const candidateTitle = r => [r?.name1, r?.name2].filter(Boolean).join(' ')
     .replace(/\bVAR[\s._-]*\d+\b/gi, ' ').replace(/\s+/g, ' ').trim();
+  function manualTerms(raw) {
+    const original = String(raw || '').trim();
+    if (!original) return [];
+    const normalized = U.digits(original).replace(/[يى]/g, 'ی').replace(/ك/g, 'ک').replace(/[\u200c\u200e\u200f]/g, ' ').replace(/\s+/g, ' ').trim();
+    const codes = Match.modelCodes(original), brands = Match.brandFamilies(original);
+    const focused = codes.length && brands.length === 1 ? [Match.brandLabel(brands[0]), ...codes].join(' ') : '';
+    return [...new Set([original, focused || normalized].filter(Boolean))].slice(0, 2);
+  }
   // Origin is a forbidden header for GM requests; cookies are sent (anonymous:false) so Digikala's CDN accepts the call; page fetch is the fallback.
   const DK_OPTS = { referer: DK_REF, headers: { 'x-web-client': 'desktop', 'x-web-client-id': 'web' }, anonymous: false, pageFetchFallback: true };
   // Torob can attach an unrelated marketplace page to an otherwise relevant base product.
@@ -1034,17 +1072,19 @@ const Sources = (() => {
     // Search high-signal terms first. Long page headings commonly append dimensions,
     // package contents and marketing copy, which makes exact marketplace search worse.
     queries(prod, override) {
-      if (override) return [override.trim()];
+      if (override) return manualTerms(override);
       const t = torob.titles(prod), codes = [...new Set(t.flatMap(Match.modelCodes))];
       const en = (prod.altTitles || []).find(x => /^[\x00-\x7F\s]+$/.test(x));
       const core = Extract.coreTitle(prod.title) || prod.title || '';
       const codeQuery = codes.slice().sort((a, b) => b.length - a.length)[0] || '';
       const searchTokens = text => U.tokens(text).filter(token => !/^\d+ch$/i.test(token));
-      const prefix = searchTokens(core).filter(x => !codes.includes(x) && !SEARCH_QUERY_NOISE.has(x)).slice(0, 5).join(' ');
+      const prefix = searchTokens(core).filter(x => !codes.some(code => x.length >= 2 && code.includes(x)) && !SEARCH_QUERY_NOISE.has(x)).slice(0, 5).join(' ');
       const focused = [prefix, codes.join(' ')].filter(Boolean).join(' ');
       const shortEnglish = en ? Extract.coreTitle(en) : '';
       const aliases = Array.isArray(prod.brandAliases) ? prod.brandAliases : [prod.brandAliases];
-      const searchableBrand = [prod.brandEn, ...aliases, prod.brand].find(x => /[a-z]/i.test(String(x || '')));
+      const knownBrands = Match.brandFamilies(core);
+      const shortCodeBrand = codeQuery.length <= 3 && knownBrands.length === 1 ? Match.brandLabel(knownBrands[0]) : '';
+      const searchableBrand = [prod.brandEn, ...aliases, prod.brand].find(x => /[a-z]/i.test(String(x || ''))) || shortCodeBrand;
       const brandCodeQuery = searchableBrand && codeQuery ? `${String(searchableBrand).trim()} ${codeQuery}` : '';
       const candidates = codes.length
         ? [brandCodeQuery, focused, ...(brandCodeQuery ? [] : [codeQuery]), core, shortEnglish]
@@ -1215,7 +1255,11 @@ const Sources = (() => {
       const responses = [];
       for (let index = 0; index < qs.length; index++) {
         const q = qs[index];
-        try { responses.push({ q, index, res: await torob.search(q) }); }
+        try {
+          const res = await torob.search(q);
+          responses.push({ q, index, res });
+          if (freeSearch && res.results.some(row => row?.random_key && Number(row.price) > 0 && !row.is_adv && freeSearchMatch(query, torob.candidateTitle(row)).ok)) break;
+        }
         catch (error) {
           responses.push({ q, index, error });
           if (error.status === 490 || error.torobCooldown) {
@@ -1358,7 +1402,7 @@ const Sources = (() => {
     zanjan: { label: 'زنجان', lat: 36.6736, lng: 48.4787 }
   };
   const searchTerms = (prod, override) => {
-    if (override) return [String(override).trim()].filter(Boolean);
+    if (override) return manualTerms(override);
     const codes = [...new Set(torob.titles(prod).flatMap(Match.modelCodes))];
     // A model-only query such as "B60" pollutes marketplace results. Prefer the focused
     // brand/type + model query, then the complete product title as a second pass.
@@ -1429,7 +1473,7 @@ const Sources = (() => {
     return matches.sort((a, b) => Number(b.ok) - Number(a.ok) || b.score - a.score)[0] || Match.evaluate(prod.title || '', title, options);
   }
   function freeSearchMatch(query, title) {
-    const queryTokens = U.tokens(query), titleTokens = U.tokens(title);
+    const queryTokens = Match.searchTokens(query), titleTokens = Match.searchTokens(title);
     if (!queryTokens.length || !titleTokens.length) return { ok: false, score: 0, level: 'low', flags: [], reasons: [] };
     const queryCodes = Match.modelCodes(query), titleCodes = Match.modelCodes(title);
     const codeCompatible = (a, b) => a === b || (Math.min(a.length, b.length) >= 4 && (a.endsWith(b) || b.endsWith(a)));
@@ -1774,6 +1818,7 @@ const Sources = (() => {
           }
           else { rejected++; if (!freeSearch && row?.title && nearMiss.length < 3) nearMiss.push({ title: row.title, reason: marketMatchReason(prod, row.title) }); }
         }
+        if (freeSearch && offers.length) break;
       }
       if (rejected && nearMiss.length) Log.info('snappshop', U.toFa(rejected) + ' نتیجه رد شد؛ نمونه: «' + nearMiss[0].title + '» · ' + nearMiss[0].reason);
       return marketResult(offers, tried, rejected, freeSearch ? [] : nearMiss,
@@ -1801,7 +1846,7 @@ const Sources = (() => {
     },
     async fetch(prod, { query, freeSearch = false } = {}) {
       const tried = [], offers = [], nearMiss = []; let rejected = 0;
-      const queries = query ? [String(query).trim()].filter(Boolean) : searchTerms(prod).slice(0, 2);
+      const queries = searchTerms(prod, query).slice(0, 2);
       for (const q of queries) {
         tried.push(q);
         const rows = await digikalaShop.search(q);
@@ -1816,12 +1861,13 @@ const Sources = (() => {
           const offer = mapMarketOffer(prod, product, {
             sourceId: 'digikala_shop', title, price, priceFactor: 0.1,
             seller: variant.seller?.title || 'دیجی‌کالا', sellerUrl: link || (id ? `https://www.digikala.com/product/dkp-${encodeURIComponent(id)}/` : ''),
-            allowedHosts: ['digikala.com'], dataSource: 'digikala:discovery/search', freeSearch, query: q, detailRow: detailsRow,
+            allowedHosts: ['digikala.com'], dataSource: 'digikala:discovery/search', freeSearch, query: query || q, detailRow: detailsRow,
             offerDetails: { stockInfo: ['موجود'] }
           });
           if (offer) offers.push(offer);
           else { rejected++; if (!freeSearch && title && nearMiss.length < 3) nearMiss.push({ title, reason: marketMatchReason(prod, title) }); }
         }
+        if (freeSearch && offers.length) break;
       }
       return marketResult(offers, tried, rejected, freeSearch ? [] : nearMiss,
         freeSearch && !offers.length ? `در دیجی‌کالا نتیجه‌ای برای «${query}» پیدا نشد` : 'قیمت مستقیم دیجی‌کالا');
@@ -1842,7 +1888,7 @@ const Sources = (() => {
     },
     async fetch(prod, { query, freeSearch = false } = {}) {
       const tried = [], offers = [], nearMiss = []; let rejected = 0;
-      const queries = query ? [String(query).trim()].filter(Boolean) : searchTerms(prod).slice(0, 2);
+      const queries = searchTerms(prod, query).slice(0, 2);
       for (const q of queries) {
         tried.push(q);
         const rows = await tapsiShop.search(q);
@@ -1855,7 +1901,7 @@ const Sources = (() => {
             product.shippingByVendorBadge?.title, item?.shippingByVendorBadge?.title].map(value => String(value || '').trim()).filter(Boolean))];
           const offer = mapMarketOffer(prod, product, {
             sourceId: 'tapsi_shop', title, price: product.finalPrice, seller: store.name || 'تپسی‌شاپ', sellerUrl: link,
-            allowedHosts: ['tapsi.shop'], dataSource: 'tapsi:SearchView', freeSearch, query: q,
+            allowedHosts: ['tapsi.shop'], dataSource: 'tapsi:SearchView', freeSearch, query: query || q,
             variantEvidence: [product.slug, product.color, product.colorName, product.variantTitle].filter(value => typeof value === 'string').join(' '),
             detailRow: { ...item, ...product }, offerDetails: {
               shippingInfo: deliveryBadges.map(value => `روش اعلام‌شدهٔ تپسی‌شاپ: ${value}`),
@@ -1865,6 +1911,7 @@ const Sources = (() => {
           if (offer) offers.push(offer);
           else { rejected++; if (!freeSearch && title && nearMiss.length < 3) nearMiss.push({ title, reason: marketMatchReason(prod, title, [product.slug, product.color, product.colorName, product.variantTitle].filter(value => typeof value === 'string').join(' ')) }); }
         }
+        if (freeSearch && offers.length) break;
       }
       return marketResult(offers, tried, rejected, freeSearch ? [] : nearMiss,
         freeSearch && !offers.length ? `در تپسی‌شاپ نتیجه‌ای برای «${query}» پیدا نشد` : 'قیمت‌های جست‌وجوی تپسی‌شاپ');
@@ -2059,7 +2106,7 @@ const App = (() => {
   };
   const subs = new Set(); const emit = () => subs.forEach(f => { try { f(state); } catch (e) { Log.error('ui', e.message); } });
   const on = f => subs.add(f);
-  let variantCompareTimer = null;
+  let variantCompareTimer = null, activeCompareGeneration = 0;
   const TRUSTED_PAGE_PRICE = /JSON-LD|نوار خرید|متای صفحه|data-testid|دستی/;
 
   function applyDigikalaMatchMetadata(product, data) {
@@ -2113,7 +2160,8 @@ const App = (() => {
       if (state.product && comparisonKey(state.product) === key) runCompare({ automaticVariantRefresh: true }).catch(error => Log.error('compare', error.message));
     }, 350);
   }
-  function finishInvalidatedCompare() {
+  function finishInvalidatedCompare(generation) {
+    if (activeCompareGeneration !== generation) return;
     state.running = false;
     const rerun = state.compareAfterVariantChange;
     state.compareAfterVariantChange = false; state.offers = []; state.sources = {};
@@ -2202,6 +2250,7 @@ const App = (() => {
     if (!p.price && sameProduct && !variantChanged && prev.priceSource === 'دستی') { p.price = prev.price; p.priceSource = 'دستی'; }
     if (state.key && state.key !== p.key) {
       state.compareGeneration++; state.compareAfterVariantChange = false;
+      state.running = false; activeCompareGeneration = 0;
       state.offers = []; state.sources = {}; state.chart = null; state.chartError = ''; state.chartFromCache = false; state.chartFetchedAt = 0; state.chartStale = false; state.historyNotice = ''; state.dk = null; state.dkTs = 0; state.dkPromise = null; state.dkProductId = ''; state.dkFetching = false; state.variantIdx = 0; state.variantExact = false; state.variantManual = false;
     }
     if (variantChanged && !state.freeSearch) {
@@ -2319,9 +2368,10 @@ const App = (() => {
   }
 
   async function runCompare(opts = {}) {
-    if (state.running) return;
+    if (state.running && !opts.freeSearch) return;
     const pageProduct = state.product || await refreshProduct();
     const generation = ++state.compareGeneration;
+    activeCompareGeneration = generation;
     const comparedVariantKey = comparisonKey(pageProduct);
     const searchQuery = String(opts.query || '').trim();
     const freeSearch = opts.freeSearch === true && !!searchQuery;
@@ -2338,7 +2388,7 @@ const App = (() => {
     if (!freeSearch && p.host.endsWith('digikala.com')) {
       const pending = state.dkProductId === String(p.id) ? state.dkPromise : null;
       if (pending) await pending;
-      if (generation !== state.compareGeneration || state.product?.key !== p.key || comparisonKey(state.product) !== comparedVariantKey) { finishInvalidatedCompare(); return; }
+      if (generation !== state.compareGeneration || state.product?.key !== p.key || comparisonKey(state.product) !== comparedVariantKey) { finishInvalidatedCompare(generation); return; }
       if (state.product?.key === p.key && state.dkProductId === String(p.id) && state.dk) {
         applyDigikalaMatchMetadata(p, state.dk);
         if (state.product !== p) applyDigikalaMatchMetadata(state.product, state.dk);
@@ -2356,7 +2406,7 @@ const App = (() => {
       } catch (e) { if (generation !== state.compareGeneration) return; state.sources[id] = { status: 'error', count: 0, error: e.message, ts: Date.now() }; Log.error(id, e.message); }
       emit();
     }));
-    if (generation !== state.compareGeneration) { finishInvalidatedCompare(); return; }
+    if (generation !== state.compareGeneration) { finishInvalidatedCompare(generation); return; }
     const mirroredSource = { 'basalam.com': 'basalam', 'digikala.com': 'digikala_shop', 'snappshop.ir': 'snappshop', 'tapsi.shop': 'tapsi_shop' };
     let removedDuplicates = 0, removedUnverified = 0;
     state.offers = state.offers.filter(offer => {
@@ -2395,12 +2445,17 @@ const App = (() => {
   // Switch the matched Torob product (e.g. another colour/model variant) without re-running other sources.
   async function pickCandidate(key) {
     const p = state.product, st = state.sources.torob; if (!p || !st || state.running) return;
+    const generation = ++state.compareGeneration; activeCompareGeneration = generation;
     state.running = true; emit();
     try {
       const r = await Sources.torob.fetch(p, { query: st.query, pickKey: key });
+      if (generation !== state.compareGeneration) { finishInvalidatedCompare(generation); return; }
       state.offers = state.offers.filter(o => o.sourceId !== 'torob').concat(r.offers);
       state.sources.torob = { ...st, status: r.status, count: r.offers.length, note: r.note, candidates: r.candidates, chosenKey: r.chosenKey || key, ts: Date.now(), error: '' };
-    } catch (e) { state.sources.torob = { ...st, status: 'error', error: e.message }; Log.error('torob', e.message); }
+    } catch (e) {
+      if (generation !== state.compareGeneration) { finishInvalidatedCompare(generation); return; }
+      state.sources.torob = { ...st, status: 'error', error: e.message }; Log.error('torob', e.message);
+    }
     state.running = false; emit();
   }
   function setManualPrice(n) {
@@ -2534,7 +2589,7 @@ const Exporter = (() => {
     for (const x of (p?.local || [])) rows.push([key, p?.title || '', new Date(x.t).toISOString(), x.p, 'local', x.src || 'local']);
     return rows.map(r => r.map(q).join(',')).join('\n');
   }
-  const jsonAll = extra => JSON.stringify({ app: 'تخفیف‌سنج 15.2.69', exportedAt: new Date().toISOString(), db: Store.get(), ...extra }, null, 2);
+  const jsonAll = extra => JSON.stringify({ app: 'تخفیف‌سنج 15.2.70', exportedAt: new Date().toISOString(), db: Store.get(), ...extra }, null, 2);
   function matchFeedbackJson() {
     const seen = new Set(), samples = (Array.isArray(Store.get().matchFeedback) ? Store.get().matchFeedback : [])
       .filter(item => item && (item.verdict === 'correct' || item.verdict === 'wrong'))
@@ -2957,7 +3012,7 @@ svg text{font-family:inherit}
 @media(max-width:380px){.tabs{gap:4px;padding-inline:6px}.tab-main{gap:2px}.tab{font-size:9.5px;padding-inline:1px}.tab.on{padding-inline:1px}.body{padding:10px}.history-toolbar{align-items:flex-start;flex-direction:column}.watch-target-controls input{width:108px!important}.collection-icon-choice{width:34px;height:34px}}
 @media(prefers-reduced-motion:reduce){.tab,.tab-icon,.tab-label,.switch-track,.switch-track:after,.collection-pill,.collection-icon-choice{transition:none}}
 `;
-  let host, root, S, feedbackDraftKey = '', feedbackDraftReason = '', feedbackDraftOwner = '';
+  let host, root, S, panelOpen = false, feedbackDraftKey = '', feedbackDraftReason = '', feedbackDraftOwner = '';
   const $ = s => root.querySelector(s);
   const ICON_VIEWBOXES = { toman: '0 0 14 16' };
   const icon = (name, size = 16, extraClass = '') => {
@@ -3615,6 +3670,7 @@ svg text{font-family:inherit}
 
 
   function applyPos() {
+    if (!host) return;
     const pos = Store.get().settings.pos || { right: 16, bottom: 16 };
     const vw = innerWidth, vh = innerHeight; const r = host.getBoundingClientRect();
     let { left, top } = pos.left != null ? pos : { left: vw - (r.width || 150) - pos.right, top: vh - (r.height || 40) - pos.bottom };
@@ -3622,6 +3678,7 @@ svg text{font-family:inherit}
     host.style.left = left + 'px'; host.style.top = top + 'px'; host.style.right = 'auto'; host.style.bottom = 'auto';
   }
   function setOpen(o) {
+    panelOpen = !!o;
     $('#panel').classList.toggle('open', o); $('#pill').style.display = o ? 'none' : 'inline-flex';
     $('#pill').setAttribute('aria-expanded', String(o));
     if (o) { App.refreshProduct(); } requestAnimationFrame(applyPos);
@@ -3666,7 +3723,7 @@ svg text{font-family:inherit}
     makeDraggable(hdr, { ignore: '.x' }); makeDraggable(pill, { onTap: () => setOpen(true) });
     $('#wide').onclick = () => { const st = Store.get().settings; st.wide = !st.wide; Store.save(); render(); requestAnimationFrame(applyPos); };
     $('#body').addEventListener('scroll', () => { const t = $('#body').scrollTop, pn = $('#panel'); if (t > 60) pn.classList.add('compact'); else if (t < 8) pn.classList.remove('compact'); });
-    $('#min').onclick = () => setOpen(false); $('#close').onclick = () => { host.style.display = 'none'; };
+    $('#min').onclick = () => setOpen(false); $('#close').onclick = () => setOpen(false);
     root.addEventListener('click', async e => {
       const offerLink = e.target.closest('a[data-offer-link]');
       if (offerLink && e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
@@ -3867,23 +3924,60 @@ svg text{font-family:inherit}
 
   function mount() {
     if (document.getElementById(HOST_ID)) return;           // the single-panel guarantee
+    removeEventListener('resize', onResize);
     S = App.state; S.tab = Store.get().settings.tab || 'compare'; S.table = !!Store.get().settings.table; host = document.createElement('div'); host.id = HOST_ID; document.documentElement.appendChild(host);
+    host.style.setProperty('display', 'block', 'important');
+    host.style.setProperty('position', 'fixed', 'important');
+    host.style.setProperty('z-index', '2147483646', 'important');
     root = host.attachShadow({ mode: 'open' });
     root.innerHTML = `<style>${CSS}</style><div class="wrap dark"><button type="button" id="pill" aria-label="بازکردن پنل تخفیف‌سنج" aria-expanded="false" title="تخفیف‌سنج — بکشید تا جابه‌جا شود (Alt+Shift+G)">${icon('tag')}<span>تخفیف‌سنج</span></button>
       <section id="panel"><header><div class="brand">تخفیف‌سنج</div><button type="button" class="x x3" id="wide" title="عریض‌کردن پنل" aria-label="عریض‌کردن پنل">${icon('expand')}</button><button type="button" class="x x2" id="min" title="جمع‌کردن پنل" aria-label="جمع‌کردن پنل">${icon('minus')}</button><button type="button" class="x" id="close" title="بستن پنل" aria-label="بستن پنل">${icon('close')}</button></header>
       <div class="hero"><div class="hero-main"><div class="name" id="name"></div><div class="price" id="price"></div></div><div class="meta" id="meta"></div></div>
       <div class="workspace"><nav class="tabs" id="tabs" role="group" aria-label="بخش‌های اصلی"></nav><div class="body" id="body" role="tabpanel"></div></div>
       </section></div>`;
-    bind(); App.on(queueAppRender); render(); requestAnimationFrame(applyPos);
-    addEventListener('resize', () => { applyPos(); positionTabIndicator(); });
+    bind(); App.on(queueAppRender); render();
+    if (panelOpen) { $('#panel').classList.add('open'); $('#pill').style.display = 'none'; $('#pill').setAttribute('aria-expanded', 'true'); }
+    requestAnimationFrame(applyPos);
+    addEventListener('resize', onResize);
   }
+
+  function onResize() { if (host && root) { applyPos(); positionTabIndicator(); } }
   const toggle = () => {
     if (!host) return false;
     if (host.style.display === 'none') { host.style.display = ''; setOpen(true); return true; }
     setOpen(!$('#panel').classList.contains('open')); return true;
   };
-  const unmount = () => { const h = document.getElementById(HOST_ID); if (h) h.remove(); host = root = null; };
+  const unmount = () => { const h = document.getElementById(HOST_ID); if (h) h.remove(); removeEventListener('resize', onResize); host = root = null; panelOpen = false; };
   return { mount, unmount, render, setOpen, toggle, HOST_ID };
+})();
+
+
+// ---- 14-panel-lifecycle.js ----
+/* Keep a detected product page stable while its content is being re-rendered. */
+const PanelLifecycle = (() => {
+  function create() {
+    let href = '', detectedHref = '', eligible = false, misses = 0, manualHref = '';
+    function pin(url) { manualHref = String(url); eligible = true; misses = 0; }
+    function observe(url, detected) {
+      url = String(url);
+      if (url !== href) {
+        href = url; misses = 0;
+        if (manualHref !== url) manualHref = '';
+      }
+      if (detected) detectedHref = url;
+      if (manualHref === url || detected || detectedHref === url) { eligible = true; misses = 0; }
+      else if (eligible) {
+        // A route change can precede the new page's markup by a polling cycle.
+        // A missing marker on the same route can be a temporary SPA re-render.
+        if (misses > 0 && ++misses >= 2) { eligible = false; detectedHref = ''; misses = 0; }
+        else misses = 1;
+      }
+      return eligible;
+    }
+    const allows = url => manualHref === String(url) || detectedHref === String(url);
+    return { pin, observe, allows };
+  }
+  return { create };
 })();
 
 
@@ -3894,7 +3988,13 @@ const Main = (() => {
     if (window.top !== window.self) return;
     if (window.__GHAFEL_PRO13__) return; window.__GHAFEL_PRO13__ = true;
     Store.load();
-    document.addEventListener('keydown', e => { if (e.altKey && e.shiftKey && e.code === 'KeyG') { e.preventDefault(); UI.toggle(); } });
+    const lifecycle = PanelLifecycle.create();
+    document.addEventListener('keydown', e => {
+      if (e.altKey && e.shiftKey && e.code === 'KeyG') {
+        e.preventDefault(); lifecycle.pin(location.href);
+        if (!document.getElementById(UI.HOST_ID)) { UI.mount(); UI.setOpen(true); } else UI.toggle();
+      }
+    });
     const isDk = /(^|\.)digikala\.com$/.test(location.hostname);
     if (isDk) Alerts.start();
     let lastHref = '', refreshTimer = null, refreshDelay = Infinity, refreshHref = '';
@@ -3905,7 +4005,7 @@ const Main = (() => {
       refreshHref = href; refreshDelay = delay;
       refreshTimer = setTimeout(() => {
         refreshTimer = null; refreshDelay = Infinity; refreshHref = '';
-        const should = !Store.get().settings.productPageOnly || Extract.looksLikeProductPage();
+        const should = !Store.get().settings.productPageOnly || lifecycle.allows(href);
         if (location.href === href && should && document.getElementById(UI.HOST_ID)) App.refreshProduct();
       }, delay);
     };
@@ -3914,7 +4014,7 @@ const Main = (() => {
       if (document.getElementById(UI.HOST_ID)) scheduleRefresh(location.href, sameProduct ? 450 : 1200);
     });
     const check = () => {
-      const should = !Store.get().settings.productPageOnly || Extract.looksLikeProductPage();
+      const should = !Store.get().settings.productPageOnly || lifecycle.observe(location.href, Extract.looksLikeProductPage());
       const mounted = !!document.getElementById(UI.HOST_ID);
       const justMounted = should && !mounted;
       if (justMounted) UI.mount();
@@ -3929,7 +4029,7 @@ const Main = (() => {
     };
     const run = () => { try { check(); } catch (e) { Log.error('main', e.message); } };
     setTimeout(run, 600); setInterval(run, 1500);
-    Log.info('main', 'تخفیف‌سنج 15.2.69 آماده شد');
+    Log.info('main', 'تخفیف‌سنج 15.2.70 آماده شد');
   }
   return { init };
 })();

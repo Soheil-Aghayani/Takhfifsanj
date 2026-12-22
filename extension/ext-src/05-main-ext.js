@@ -5,8 +5,10 @@ const Main = (() => {
     if (window.__GHAFEL_PRO_EXT__) return; window.__GHAFEL_PRO_EXT__ = true;
     await Store.ready; await CreditGuard.verify();
     let suppressAutoPanel = false;
+    const lifecycle = PanelLifecycle.create();
     try { suppressAutoPanel = (await Ext.runtime.sendMessage({ type: 'ghafel:get-panel-suppression' }))?.suppressed === true; } catch {}
     const togglePanel = () => {
+      lifecycle.pin(location.href);
       if (!document.getElementById(UI.HOST_ID)) { UI.mount(); UI.setOpen(true); }
       else UI.toggle();
     };
@@ -29,7 +31,7 @@ const Main = (() => {
       refreshHref = href; refreshDelay = delay;
       refreshTimer = setTimeout(() => {
         refreshTimer = null; refreshDelay = Infinity; refreshHref = '';
-        const should = !Store.get().settings.productPageOnly || Extract.looksLikeProductPage();
+        const should = !Store.get().settings.productPageOnly || lifecycle.allows(href);
         if (location.href === href && should && document.getElementById(UI.HOST_ID)) App.refreshProduct();
       }, delay);
     };
@@ -38,7 +40,7 @@ const Main = (() => {
       if (document.getElementById(UI.HOST_ID)) scheduleRefresh(location.href, sameProduct ? 450 : 1200);
     });
     const check = () => {
-      const should = !Store.get().settings.productPageOnly || Extract.looksLikeProductPage();
+      const should = !Store.get().settings.productPageOnly || lifecycle.observe(location.href, Extract.looksLikeProductPage());
       const mounted = !!document.getElementById(UI.HOST_ID);
       const justMounted = should && !mounted && !suppressAutoPanel;
       if (justMounted) UI.mount();
@@ -53,7 +55,7 @@ const Main = (() => {
     };
     const run = () => { try { check(); } catch (e) { Log.error('main', e.message); } };
     setTimeout(run, 600); setInterval(run, 1500);
-    Log.info('main', 'GHAFEL PRO 15.2.69 (Extension) آماده شد' + (CreditGuard.isOk() ? '' : ' — هشدار: اعتبار سازنده تغییر کرده است'));
+    Log.info('main', 'GHAFEL PRO 15.2.70 (Extension) آماده شد' + (CreditGuard.isOk() ? '' : ' — هشدار: اعتبار سازنده تغییر کرده است'));
   };
   return { init };
 })();

@@ -9,3 +9,4 @@ dist/*
 !dist/Takhfifsanj_15.user.js
 extension/dist/*
 !extension/dist/.gitkeep
+tests/visual/current/
