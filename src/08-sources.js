@@ -214,7 +214,19 @@ const Sources = (() => {
       const res = await Net.json('https://api.torob.com/v4/base-product/sellers/?' + params, { referer: TOROB_REF, timeout: 15000, anonymous: true });
       const list = res?.results || res?.products_info?.result || [], ts = Date.now();
       const excludedOffer = s => [s.page_url, s.redirect_url, s.product_url, s.url].filter(Boolean).some(isExcludedTorobSellerPage);
-      const eligible = list.filter(s => !excludedOffer(s) && s.availability !== false && s.is_price_unreliable !== true), excluded = list.length - eligible.length;
+      const sellerTitle = s => String(s.name1 || s.product_name || s.title || '').trim();
+      const conflictingTitle = s => {
+        const title = sellerTitle(s);
+        if (!title) return false;
+        const references = freeSearch ? [baseTitle] : [prod.title, baseTitle];
+        return references.some(reference => {
+          const model = Match.modelCodeMatch(reference, title);
+          return Match.specCompatibility(reference, title).conflicts.length > 0
+            || (Match.modelCodes(title).length > 0 && model.codes.length > 0 && model.found.length === 0)
+            || !!Match.identityConflict(reference, title, { strict: false });
+        });
+      };
+      const eligible = list.filter(s => !excludedOffer(s) && s.availability !== false && s.is_price_unreliable !== true && !conflictingTitle(s)), excluded = list.length - eligible.length;
       const mapped = eligible.map(s => {
         const shop = String(s.shop_name || s.domain || s.shop_text || '').replace(/^www\./, '');
         const key = Extract.matchKnownSite(s.domain || shop) || Extract.matchKnownSite(shop);

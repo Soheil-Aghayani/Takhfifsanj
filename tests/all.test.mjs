@@ -590,6 +590,19 @@ test('torob: keeps the user-provided product redirect and still excludes the nam
   assert.equal(offers.length, 2); assert.ok(offers.some(o => o.price === 140000)); assert.ok(offers.some(o => o.sellerKey === 'digikala.com'));
 });
 
+test('torob: drops the 7.5 L seller listing from the 6 L catalog page', async () => {
+  const title = 'زودپز تفال مدل Clipso Minut Easy گنجایش 6 لیتر';
+  const sellers = { results: [
+    { shop_name: 'لوازم خانگی عسلویه کالا', name1: 'زودپز 6 لیتر تفال فرانسه مدل P4620768 ا 331', price: 27142000 },
+    { shop_name: 'ستاره جنوب چابهار', name1: 'زودپز تفال مدل ClipsoMinutEasy گنجایش 7.5', price: 28417000 },
+  ] };
+  const { api } = makeEnv('<html></html>', undefined, { GM_xmlhttpRequest: mockGM([{ m: 'base-product/sellers', body: sellers }]) });
+  const prod = api.Model.product({ id: '313778', title });
+  const base = { random_key: 'catalog-record', name1: 'زودپز تفال مدل P4620768 _ Minut Easy ظرفیت 6 لیتر' };
+  const offers = await api.Sources.torob.sellers(prod, base, { score: 0.74, level: 'medium', flags: [] }, '');
+  assert.deepEqual(Array.from(offers, offer => offer.price), [27142000]);
+});
+
 test('Emalls: a failed first search does not block the next query; Persian price and reversed shop URL parse correctly', async () => {
   const title = 'کابل Type-C به Type-C روموس 100 وات 1.2 متر مدل ROMOSS CB3241';
   const buyLink = 'https://click.emalls.ir/offer/3241'.split('').reverse().join('');

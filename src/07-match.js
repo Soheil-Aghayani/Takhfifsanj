@@ -188,6 +188,12 @@ const Match = (() => {
     for (const match of U.digits(raw).matchAll(/(?<![a-z0-9])\d+(?:[./٫]\d+)?\s*(?:لیتر(?:ی)?|lit(?:er|re)s?|l)(?![a-zآ-ی])/gi)) {
       (out.l ||= new Set()).add(Number(match[0].match(/\d+(?:[./٫]\d+)?/)[0].replace(/[/٫]/, '.')));
     }
+    // Pressure-cooker listings also write capacities as «گنجایش 7.5».
+    if (/زود\s*پز|\bpressure\s+cooker\b/i.test(U.normalize(raw))) {
+      for (const match of U.digits(raw).matchAll(/(?:ظرفیت|گنجایش)\s*[:：]?\s*(\d+(?:[./٫]\d+)?)(?![\d./٫]|\s*(?:[a-z]|گرم|کیلو|نفر|عدد))/gi)) {
+        (out.l ||= new Set()).add(Number(match[1].replace(/[/٫]/, '.')));
+      }
+    }
     const lengths = lengthValues(raw);
     if (lengths.size) out.length = lengths;
     // Titles often use «64/4 GB» or «حافظه 64 رم 4» for storage and RAM.

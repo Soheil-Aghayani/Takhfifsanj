@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         تخفیف‌سنج
 // @namespace    ghafel-com-pro
-// @version      15.2.72
+// @version      15.2.73
 // @description  مقایسهٔ قیمت فروشندگان، تاریخچهٔ قیمت دیجی‌کالا، بازرس تخفیف، واچ‌لیست و هشدار قیمت
 // @author       GHAFEL_com (Original Creator)
 // @contributor  RealMahdi_a (Upgrade & Development)
@@ -24,7 +24,7 @@
 // @noframes
 // @run-at       document-idle
 // ==/UserScript==
-/* تخفیف‌سنج 15.2.72 — Original Creator: GHAFEL_com (https://t.me/GHAFEL_com) · Upgrade & Development: RealMahdi_a (https://t.me/RealMahdi_a) · Website: https://aqilistudio.ir/
+/* تخفیف‌سنج 15.2.73 — Original Creator: GHAFEL_com (https://t.me/GHAFEL_com) · Upgrade & Development: RealMahdi_a (https://t.me/RealMahdi_a) · Website: https://aqilistudio.ir/
    Built from readable modules in /src. The 8.7 engine logic is preserved in src/06-extract.js (extraction),
    src/07-match.js (baseline rule) and src/08-sources.js (Torob flow). */
 (function () {
@@ -948,6 +948,12 @@ const Match = (() => {
     for (const match of U.digits(raw).matchAll(/(?<![a-z0-9])\d+(?:[./٫]\d+)?\s*(?:لیتر(?:ی)?|lit(?:er|re)s?|l)(?![a-zآ-ی])/gi)) {
       (out.l ||= new Set()).add(Number(match[0].match(/\d+(?:[./٫]\d+)?/)[0].replace(/[/٫]/, '.')));
     }
+    // Pressure-cooker listings also write capacities as «گنجایش 7.5».
+    if (/زود\s*پز|\bpressure\s+cooker\b/i.test(U.normalize(raw))) {
+      for (const match of U.digits(raw).matchAll(/(?:ظرفیت|گنجایش)\s*[:：]?\s*(\d+(?:[./٫]\d+)?)(?![\d./٫]|\s*(?:[a-z]|گرم|کیلو|نفر|عدد))/gi)) {
+        (out.l ||= new Set()).add(Number(match[1].replace(/[/٫]/, '.')));
+      }
+    }
     const lengths = lengthValues(raw);
     if (lengths.size) out.length = lengths;
     // Titles often use «64/4 GB» or «حافظه 64 رم 4» for storage and RAM.
@@ -1310,7 +1316,19 @@ const Sources = (() => {
       const res = await Net.json('https://api.torob.com/v4/base-product/sellers/?' + params, { referer: TOROB_REF, timeout: 15000, anonymous: true });
       const list = res?.results || res?.products_info?.result || [], ts = Date.now();
       const excludedOffer = s => [s.page_url, s.redirect_url, s.product_url, s.url].filter(Boolean).some(isExcludedTorobSellerPage);
-      const eligible = list.filter(s => !excludedOffer(s) && s.availability !== false && s.is_price_unreliable !== true), excluded = list.length - eligible.length;
+      const sellerTitle = s => String(s.name1 || s.product_name || s.title || '').trim();
+      const conflictingTitle = s => {
+        const title = sellerTitle(s);
+        if (!title) return false;
+        const references = freeSearch ? [baseTitle] : [prod.title, baseTitle];
+        return references.some(reference => {
+          const model = Match.modelCodeMatch(reference, title);
+          return Match.specCompatibility(reference, title).conflicts.length > 0
+            || (Match.modelCodes(title).length > 0 && model.codes.length > 0 && model.found.length === 0)
+            || !!Match.identityConflict(reference, title, { strict: false });
+        });
+      };
+      const eligible = list.filter(s => !excludedOffer(s) && s.availability !== false && s.is_price_unreliable !== true && !conflictingTitle(s)), excluded = list.length - eligible.length;
       const mapped = eligible.map(s => {
         const shop = String(s.shop_name || s.domain || s.shop_text || '').replace(/^www\./, '');
         const key = Extract.matchKnownSite(s.domain || shop) || Extract.matchKnownSite(shop);
@@ -2699,7 +2717,7 @@ const Exporter = (() => {
     for (const x of (p?.local || [])) rows.push([key, p?.title || '', new Date(x.t).toISOString(), x.p, 'local', x.src || 'local']);
     return rows.map(r => r.map(q).join(',')).join('\n');
   }
-  const jsonAll = extra => JSON.stringify({ app: 'تخفیف‌سنج 15.2.72', exportedAt: new Date().toISOString(), db: Store.get(), ...extra }, null, 2);
+  const jsonAll = extra => JSON.stringify({ app: 'تخفیف‌سنج 15.2.73', exportedAt: new Date().toISOString(), db: Store.get(), ...extra }, null, 2);
   function matchFeedbackJson() {
     const seen = new Set(), samples = (Array.isArray(Store.get().matchFeedback) ? Store.get().matchFeedback : [])
       .filter(item => item && (item.verdict === 'correct' || item.verdict === 'wrong'))
@@ -4139,7 +4157,7 @@ const Main = (() => {
     };
     const run = () => { try { check(); } catch (e) { Log.error('main', e.message); } };
     setTimeout(run, 600); setInterval(run, 1500);
-    Log.info('main', 'تخفیف‌سنج 15.2.72 آماده شد');
+    Log.info('main', 'تخفیف‌سنج 15.2.73 آماده شد');
   }
   return { init };
 })();
