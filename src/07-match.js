@@ -96,6 +96,62 @@ const Match = (() => {
   }
   function productTypes(raw) { return PRODUCT_TYPES.filter(([, aliases]) => aliases.some(alias => hasPhrase(raw, alias))).map(([id]) => id); }
   function colors(raw) { return COLOR_VARIANTS.filter(([, aliases]) => aliases.some(alias => hasPhrase(raw, alias))).map(([id]) => id); }
+  // Identify the item being sold. A phone case can mention a phone model without being a phone.
+  const ITEM_KINDS = [
+    ['case', ['قاب', 'کاور', 'case', 'phone cover', 'cover']],
+    ['screen-protector', ['گلس', 'محافظ صفحه', 'screen protector', 'tempered glass']],
+    ['phones', ['گوشی موبایل', 'گوشی', 'موبایل', 'smartphone', 'mobile phone', 'phone']],
+    ...PRODUCT_TYPES
+  ];
+  function productKind(raw) {
+    const text = ' ' + U.normalize(raw) + ' ';
+    const hits = [];
+    for (const [kind, aliases] of ITEM_KINDS) for (const alias of aliases) {
+      const phrase = ' ' + U.normalize(alias) + ' ', index = text.indexOf(phrase);
+      if (index >= 0) hits.push({ kind, index, length: phrase.length });
+    }
+    if (!hits.length) return '';
+    // English compounds such as "phone case" put the accessory last.
+    const accessory = hits.find(hit => ['case', 'screen-protector'].includes(hit.kind) &&
+      (hit.index === 0 || /(?:phone|mobile|گوشی|موبایل) $/.test(text.slice(0, hit.index + 1))));
+    if (accessory) return accessory.kind;
+    hits.sort((a, b) => a.index - b.index || b.length - a.length);
+    return hits[0].kind;
+  }
+  const MODEL_SUFFIXES = [
+    ['pro', ['pro', 'پرو']], ['plus', ['plus', 'پلاس']], ['max', ['max', 'مکس']],
+    ['ultra', ['ultra', 'اولترا']], ['mini', ['mini', 'مینی']], ['lite', ['lite', 'لایت']],
+    ['fe', ['fe']], ['neo', ['neo', 'نیو']]
+  ];
+  function modelSuffixes(raw) {
+    return MODEL_SUFFIXES.filter(([, aliases]) => aliases.some(alias => hasPhrase(raw, alias))).map(([id]) => id);
+  }
+  function packageCount(raw) {
+    const text = U.normalize(raw), words = { یک: 1, دو: 2, سه: 3, چهار: 4, پنج: 5, six: 6, two: 2, three: 3, four: 4, five: 5 };
+    const number = '(\\d{1,3}|یک|دو|سه|چهار|پنج|two|three|four|five|six)';
+    const patterns = [
+      new RegExp('(?:^|\\s)(?:بسته|پک|ست|pack|set|bundle)\\s+(?:of\\s+|از\\s+)?' + number + '(?:\\s*(?:عددی|عدد|pcs|pieces))?(?=\\s|$)'),
+      new RegExp('(?:^|\\s)' + number + '\\s*(?:عددی|تایی|pack|pcs)(?=\\s|$)')
+    ];
+    for (const pattern of patterns) { const match = text.match(pattern); if (match) return words[match[1]] || Number(match[1]) || 0; }
+    return 0;
+  }
+  function identityConflict(source, candidate, { strict = true } = {}) {
+    const sourceKind = productKind(source), candidateKind = productKind(candidate);
+    if (sourceKind && candidateKind && sourceKind !== candidateKind)
+      return { ok: false, score: 0, level: 'low', flags: ['category-mismatch'], reasons: ['نوع کالای نتیجه با محصول صفحه متفاوت است'] };
+    const sourceCount = packageCount(source), candidateCount = packageCount(candidate);
+    if (sourceCount && candidateCount && sourceCount !== candidateCount || strict && !sourceCount && candidateCount > 1)
+      return { ok: false, score: 0, level: 'low', flags: ['package-mismatch'], reasons: ['تعداد کالا در بسته متفاوت است'] };
+    if (strict && sourceCount > 1 && !candidateCount)
+      return { ok: false, score: 0, level: 'low', flags: ['package-unverified'], reasons: ['تعداد کالا در بستهٔ نتیجه مشخص نیست'] };
+    if (modelCodes(source).length && modelCodes(candidate).length) {
+      const a = modelSuffixes(source), b = modelSuffixes(candidate);
+      if (a.length !== b.length || a.some(suffix => !b.includes(suffix)))
+        return { ok: false, score: 0, level: 'low', flags: ['model-mismatch'], reasons: ['پسوند مدل با محصول صفحه متفاوت است یا تأیید نشد'] };
+    }
+    return null;
+  }
   function variantCompatibility(variantTitle, candidateTitle) {
     const expected = colors(variantTitle);
     if (!expected.length) return { status: 'not-applicable', expected, found: [] };
@@ -220,7 +276,10 @@ const Match = (() => {
     const titleFit = cov + precision ? 2 * cov * precision / (cov + precision) : 0;
     const { codes, found, missing } = modelCodeMatch(src, cand);
     const specCheck = specCompatibility(src, cand);
-    const variantCheck = variantCompatibility(variantTitle, cand);
+    const sourceColors = colors(src);
+    const variantCheck = variantCompatibility(variantTitle || (strict && sourceColors.length === 1 ? src : ''), cand);
+    const identity = strict ? identityConflict(src, cand) : null;
+    if (identity) return identity;
     const typeConflict = productTypeMismatch(src, cand, strict);
     if (typeConflict) return typeConflict;
     const brandConflict = brandMismatch(brandAliases, cand, strict);
@@ -235,6 +294,9 @@ const Match = (() => {
     };
     const conflict = mismatch();
     if (strict && conflict) return conflict;
+    const missingIdentitySpecs = specCheck.missing.filter(unit => ['storage', 'ram', 'network'].includes(unit));
+    if (strict && missingIdentitySpecs.length)
+      return { ok: false, score: 0, level: 'low', flags: ['spec-unverified'], reasons: ['مشخصهٔ ' + missingIdentitySpecs.map(unit => SPEC_LABELS[unit] || unit).join('، ') + ' در نتیجه مشخص نیست'] };
     if (variantCheck.status === 'mismatch')
       return { ok: false, score: 0, level: 'low', reasons: ['رنگ نتیجه با رنگ انتخاب‌شدهٔ صفحه متفاوت است'], flags: ['variant-mismatch'] };
     if (!(strict ? cov >= 0.5 : base)) return { ok: false, score: cov * 0.4, level: 'low', reasons: ['عدم تطبیق پایه (نام/توکن‌ها)'], flags: ['base-mismatch'] };
@@ -263,6 +325,6 @@ const Match = (() => {
     if (level === 'low') flags.push('suspicious');
     return { ok: true, score: +score.toFixed(2), level, reasons, flags };
   }
-  return { baseline, modelCodes, modelCodeMatch, specs, specCompatibility, brandFamilies, productTypes, colors, variantCompatibility, evaluate, evidence, broadenedQuery, searchTokens,
+  return { baseline, modelCodes, modelCodeMatch, specs, specCompatibility, brandFamilies, productTypes, productKind, modelSuffixes, packageCount, identityConflict, colors, variantCompatibility, evaluate, evidence, broadenedQuery, searchTokens,
     formatSpec: formatEvidenceSpec, brandLabel: id => BRAND_LABELS[id] || id, typeLabel: id => TYPE_LABELS[id] || id, specLabel: unit => EVIDENCE_LABELS[unit] || unit };
 })();

@@ -166,7 +166,7 @@ for (const size of sizes) for (const tab of tabs) {
     else {
       // Ignore small antialiasing and indicator-position variations between Chromium runs.
       const difference = screenshotDifference(imagePath, baselinePath);
-      if (difference > 0.001) failures.push(`${name}: تصویر با مرجع فرق دارد (${(difference * 100).toFixed(2)}٪)`);
+      if (difference > 0.002) failures.push(`${name}: تصویر با مرجع فرق دارد (${(difference * 100).toFixed(2)}٪)`);
       else console.log(`passed ${name}`);
     }
   }

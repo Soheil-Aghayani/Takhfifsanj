@@ -93,8 +93,13 @@ const Store = (() => {
     return true;
   }
   function matchFeedbackFor(productKey, offer) {
-    const candidateKeys = new Set(Model.matchFeedbackKeys(offer).map(key => key.slice(0, 600)));
-    return get().matchFeedback.find(item => item.productKey === String(productKey || '') && candidateKeys.has(item.candidateKey)) || null;
+    const keys = Model.matchFeedbackKeys(offer).map(key => key.slice(0, 600)), records = get().matchFeedback;
+    for (const key of keys) {
+      const item = records.find(record => record.productKey === String(productKey || '') && record.candidateKey === key);
+      // Older seller/stock reports used the shared candidate key.
+      if (item && (!['seller', 'stock'].includes(item.reason) || U.compact(item.seller) === U.compact(offer?.seller))) return item;
+    }
+    return null;
   }
   function setMatchFeedback(productKey, productTitle, offer, verdict, details = {}) {
     if (!productKey || !offer) return null;

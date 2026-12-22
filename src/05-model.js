@@ -82,7 +82,9 @@ const Model = (() => {
   }
   function matchFeedbackKeys(offer) {
     const current = matchFeedbackKey(offer), legacy = matchFeedbackLegacyKey(offer);
-    return current === legacy ? [current] : [current, legacy];
+    const keys = current === legacy ? [current] : [current, legacy];
+    const seller = U.compact(offer?.seller || '');
+    return seller ? [...keys.map(key => key + '|seller|' + seller), ...keys] : keys;
   }
   function matchFeedbackRecord(productKey, productTitle, offer, verdict, details = {}) {
     const reason = verdict === 'wrong' ? matchFeedbackReason(details.reason) : '';
@@ -92,7 +94,8 @@ const Model = (() => {
       .filter(row => row.label && row.value);
     return {
       productKey: String(productKey).slice(0, 600), productTitle: String(productTitle || '').slice(0, 300),
-      sourceId: String(offer.sourceId || '').slice(0, 40), candidateKey: matchFeedbackKey(offer).slice(0, 600),
+      sourceId: String(offer.sourceId || '').slice(0, 40),
+      candidateKey: (matchFeedbackKey(offer) + (verdict === 'wrong' && ['seller', 'stock'].includes(reason) && U.compact(offer.seller || '') ? '|seller|' + U.compact(offer.seller) : '')).slice(0, 600),
       candidateTitle: String(offer.matchTitle || offer.seller || '').slice(0, 300),
       seller: String(offer.seller || '').slice(0, 120), verdict, reason, evidence, updatedAt: now()
     };

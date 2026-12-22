@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         تخفیف‌سنج
 // @namespace    ghafel-com-pro
-// @version      15.2.70
+// @version      15.2.71
 // @description  مقایسهٔ قیمت فروشندگان، تاریخچهٔ قیمت دیجی‌کالا، بازرس تخفیف، واچ‌لیست و هشدار قیمت
 // @author       GHAFEL_com (Original Creator)
 // @contributor  RealMahdi_a (Upgrade & Development)
@@ -24,7 +24,7 @@
 // @noframes
 // @run-at       document-idle
 // ==/UserScript==
-/* تخفیف‌سنج 15.2.70 — Original Creator: GHAFEL_com (https://t.me/GHAFEL_com) · Upgrade & Development: RealMahdi_a (https://t.me/RealMahdi_a) · Website: https://aqilistudio.ir/
+/* تخفیف‌سنج 15.2.71 — Original Creator: GHAFEL_com (https://t.me/GHAFEL_com) · Upgrade & Development: RealMahdi_a (https://t.me/RealMahdi_a) · Website: https://aqilistudio.ir/
    Built from readable modules in /src. The 8.7 engine logic is preserved in src/06-extract.js (extraction),
    src/07-match.js (baseline rule) and src/08-sources.js (Torob flow). */
 (function () {
@@ -225,8 +225,13 @@ const Store = (() => {
     return true;
   }
   function matchFeedbackFor(productKey, offer) {
-    const candidateKeys = new Set(Model.matchFeedbackKeys(offer).map(key => key.slice(0, 600)));
-    return get().matchFeedback.find(item => item.productKey === String(productKey || '') && candidateKeys.has(item.candidateKey)) || null;
+    const keys = Model.matchFeedbackKeys(offer).map(key => key.slice(0, 600)), records = get().matchFeedback;
+    for (const key of keys) {
+      const item = records.find(record => record.productKey === String(productKey || '') && record.candidateKey === key);
+      // Older seller/stock reports used the shared candidate key.
+      if (item && (!['seller', 'stock'].includes(item.reason) || U.compact(item.seller) === U.compact(offer?.seller))) return item;
+    }
+    return null;
   }
   function setMatchFeedback(productKey, productTitle, offer, verdict, details = {}) {
     if (!productKey || !offer) return null;
@@ -404,7 +409,9 @@ const Model = (() => {
   }
   function matchFeedbackKeys(offer) {
     const current = matchFeedbackKey(offer), legacy = matchFeedbackLegacyKey(offer);
-    return current === legacy ? [current] : [current, legacy];
+    const keys = current === legacy ? [current] : [current, legacy];
+    const seller = U.compact(offer?.seller || '');
+    return seller ? [...keys.map(key => key + '|seller|' + seller), ...keys] : keys;
   }
   function matchFeedbackRecord(productKey, productTitle, offer, verdict, details = {}) {
     const reason = verdict === 'wrong' ? matchFeedbackReason(details.reason) : '';
@@ -414,7 +421,8 @@ const Model = (() => {
       .filter(row => row.label && row.value);
     return {
       productKey: String(productKey).slice(0, 600), productTitle: String(productTitle || '').slice(0, 300),
-      sourceId: String(offer.sourceId || '').slice(0, 40), candidateKey: matchFeedbackKey(offer).slice(0, 600),
+      sourceId: String(offer.sourceId || '').slice(0, 40),
+      candidateKey: (matchFeedbackKey(offer) + (verdict === 'wrong' && ['seller', 'stock'].includes(reason) && U.compact(offer.seller || '') ? '|seller|' + U.compact(offer.seller) : '')).slice(0, 600),
       candidateTitle: String(offer.matchTitle || offer.seller || '').slice(0, 300),
       seller: String(offer.seller || '').slice(0, 120), verdict, reason, evidence, updatedAt: now()
     };
@@ -848,6 +856,62 @@ const Match = (() => {
   }
   function productTypes(raw) { return PRODUCT_TYPES.filter(([, aliases]) => aliases.some(alias => hasPhrase(raw, alias))).map(([id]) => id); }
   function colors(raw) { return COLOR_VARIANTS.filter(([, aliases]) => aliases.some(alias => hasPhrase(raw, alias))).map(([id]) => id); }
+  // Identify the item being sold. A phone case can mention a phone model without being a phone.
+  const ITEM_KINDS = [
+    ['case', ['قاب', 'کاور', 'case', 'phone cover', 'cover']],
+    ['screen-protector', ['گلس', 'محافظ صفحه', 'screen protector', 'tempered glass']],
+    ['phones', ['گوشی موبایل', 'گوشی', 'موبایل', 'smartphone', 'mobile phone', 'phone']],
+    ...PRODUCT_TYPES
+  ];
+  function productKind(raw) {
+    const text = ' ' + U.normalize(raw) + ' ';
+    const hits = [];
+    for (const [kind, aliases] of ITEM_KINDS) for (const alias of aliases) {
+      const phrase = ' ' + U.normalize(alias) + ' ', index = text.indexOf(phrase);
+      if (index >= 0) hits.push({ kind, index, length: phrase.length });
+    }
+    if (!hits.length) return '';
+    // English compounds such as "phone case" put the accessory last.
+    const accessory = hits.find(hit => ['case', 'screen-protector'].includes(hit.kind) &&
+      (hit.index === 0 || /(?:phone|mobile|گوشی|موبایل) $/.test(text.slice(0, hit.index + 1))));
+    if (accessory) return accessory.kind;
+    hits.sort((a, b) => a.index - b.index || b.length - a.length);
+    return hits[0].kind;
+  }
+  const MODEL_SUFFIXES = [
+    ['pro', ['pro', 'پرو']], ['plus', ['plus', 'پلاس']], ['max', ['max', 'مکس']],
+    ['ultra', ['ultra', 'اولترا']], ['mini', ['mini', 'مینی']], ['lite', ['lite', 'لایت']],
+    ['fe', ['fe']], ['neo', ['neo', 'نیو']]
+  ];
+  function modelSuffixes(raw) {
+    return MODEL_SUFFIXES.filter(([, aliases]) => aliases.some(alias => hasPhrase(raw, alias))).map(([id]) => id);
+  }
+  function packageCount(raw) {
+    const text = U.normalize(raw), words = { یک: 1, دو: 2, سه: 3, چهار: 4, پنج: 5, six: 6, two: 2, three: 3, four: 4, five: 5 };
+    const number = '(\\d{1,3}|یک|دو|سه|چهار|پنج|two|three|four|five|six)';
+    const patterns = [
+      new RegExp('(?:^|\\s)(?:بسته|پک|ست|pack|set|bundle)\\s+(?:of\\s+|از\\s+)?' + number + '(?:\\s*(?:عددی|عدد|pcs|pieces))?(?=\\s|$)'),
+      new RegExp('(?:^|\\s)' + number + '\\s*(?:عددی|تایی|pack|pcs)(?=\\s|$)')
+    ];
+    for (const pattern of patterns) { const match = text.match(pattern); if (match) return words[match[1]] || Number(match[1]) || 0; }
+    return 0;
+  }
+  function identityConflict(source, candidate, { strict = true } = {}) {
+    const sourceKind = productKind(source), candidateKind = productKind(candidate);
+    if (sourceKind && candidateKind && sourceKind !== candidateKind)
+      return { ok: false, score: 0, level: 'low', flags: ['category-mismatch'], reasons: ['نوع کالای نتیجه با محصول صفحه متفاوت است'] };
+    const sourceCount = packageCount(source), candidateCount = packageCount(candidate);
+    if (sourceCount && candidateCount && sourceCount !== candidateCount || strict && !sourceCount && candidateCount > 1)
+      return { ok: false, score: 0, level: 'low', flags: ['package-mismatch'], reasons: ['تعداد کالا در بسته متفاوت است'] };
+    if (strict && sourceCount > 1 && !candidateCount)
+      return { ok: false, score: 0, level: 'low', flags: ['package-unverified'], reasons: ['تعداد کالا در بستهٔ نتیجه مشخص نیست'] };
+    if (modelCodes(source).length && modelCodes(candidate).length) {
+      const a = modelSuffixes(source), b = modelSuffixes(candidate);
+      if (a.length !== b.length || a.some(suffix => !b.includes(suffix)))
+        return { ok: false, score: 0, level: 'low', flags: ['model-mismatch'], reasons: ['پسوند مدل با محصول صفحه متفاوت است یا تأیید نشد'] };
+    }
+    return null;
+  }
   function variantCompatibility(variantTitle, candidateTitle) {
     const expected = colors(variantTitle);
     if (!expected.length) return { status: 'not-applicable', expected, found: [] };
@@ -972,7 +1036,10 @@ const Match = (() => {
     const titleFit = cov + precision ? 2 * cov * precision / (cov + precision) : 0;
     const { codes, found, missing } = modelCodeMatch(src, cand);
     const specCheck = specCompatibility(src, cand);
-    const variantCheck = variantCompatibility(variantTitle, cand);
+    const sourceColors = colors(src);
+    const variantCheck = variantCompatibility(variantTitle || (strict && sourceColors.length === 1 ? src : ''), cand);
+    const identity = strict ? identityConflict(src, cand) : null;
+    if (identity) return identity;
     const typeConflict = productTypeMismatch(src, cand, strict);
     if (typeConflict) return typeConflict;
     const brandConflict = brandMismatch(brandAliases, cand, strict);
@@ -987,6 +1054,9 @@ const Match = (() => {
     };
     const conflict = mismatch();
     if (strict && conflict) return conflict;
+    const missingIdentitySpecs = specCheck.missing.filter(unit => ['storage', 'ram', 'network'].includes(unit));
+    if (strict && missingIdentitySpecs.length)
+      return { ok: false, score: 0, level: 'low', flags: ['spec-unverified'], reasons: ['مشخصهٔ ' + missingIdentitySpecs.map(unit => SPEC_LABELS[unit] || unit).join('، ') + ' در نتیجه مشخص نیست'] };
     if (variantCheck.status === 'mismatch')
       return { ok: false, score: 0, level: 'low', reasons: ['رنگ نتیجه با رنگ انتخاب‌شدهٔ صفحه متفاوت است'], flags: ['variant-mismatch'] };
     if (!(strict ? cov >= 0.5 : base)) return { ok: false, score: cov * 0.4, level: 'low', reasons: ['عدم تطبیق پایه (نام/توکن‌ها)'], flags: ['base-mismatch'] };
@@ -1015,7 +1085,7 @@ const Match = (() => {
     if (level === 'low') flags.push('suspicious');
     return { ok: true, score: +score.toFixed(2), level, reasons, flags };
   }
-  return { baseline, modelCodes, modelCodeMatch, specs, specCompatibility, brandFamilies, productTypes, colors, variantCompatibility, evaluate, evidence, broadenedQuery, searchTokens,
+  return { baseline, modelCodes, modelCodeMatch, specs, specCompatibility, brandFamilies, productTypes, productKind, modelSuffixes, packageCount, identityConflict, colors, variantCompatibility, evaluate, evidence, broadenedQuery, searchTokens,
     formatSpec: formatEvidenceSpec, brandLabel: id => BRAND_LABELS[id] || id, typeLabel: id => TYPE_LABELS[id] || id, specLabel: unit => EVIDENCE_LABELS[unit] || unit };
 })();
 
@@ -1200,9 +1270,9 @@ const Sources = (() => {
       const primaryTitle = prod.title || titles[0] || '';
       const variantTitle = prod.variantTitle || '';
       const primary = Match.evaluate(primaryTitle, ct, { strict: true, brandAliases, variantTitle });
-      const hardConflicts = ['model-mismatch', 'spec-mismatch', 'brand-mismatch', 'category-mismatch', 'category-unverified', 'low-context', 'variant-mismatch'];
+      const hardConflicts = ['model-mismatch', 'spec-mismatch', 'spec-unverified', 'brand-mismatch', 'category-mismatch', 'category-unverified', 'package-mismatch', 'package-unverified', 'low-context', 'variant-mismatch'];
       if (primary.flags.some(flag => hardConflicts.includes(flag))) return primary;
-      const alternatives = titles.filter(title => title !== primaryTitle).map(title => Match.evaluate(title, ct, { brandAliases, variantTitle }));
+      const alternatives = titles.filter(title => title !== primaryTitle).map(title => Match.evaluate(title, ct, { strict: true, brandAliases, variantTitle }));
       return [primary, ...alternatives].filter(ev => ev.ok).sort((a, b) => b.score - a.score)[0] || primary;
     },
     async sellers(prod, base, ev, searchId, { freeSearch = false } = {}) {
@@ -1272,7 +1342,13 @@ const Sources = (() => {
       }
       const rank = { high: 0, medium: 1, low: 2 };
       const variantRank = candidate => candidate.ev.flags.includes('variant-unverified') ? 1 : 0;
-      const compareCandidates = (a, b) => variantRank(a) - variantRank(b) || rank[a.ev.level] - rank[b.ev.level] || b.ev.score - a.ev.score || a.queryIndex - b.queryIndex || Number(a.r.price) - Number(b.r.price);
+      const feedbackRank = candidate => candidate.feedback === 'correct' ? 0 : candidate.feedback === 'wrong' ? 2 : 1;
+      const compareCandidates = (a, b) => feedbackRank(a) - feedbackRank(b) || variantRank(a) - variantRank(b) || rank[a.ev.level] - rank[b.ev.level] || b.ev.score - a.ev.score || a.queryIndex - b.queryIndex || Number(a.r.price) - Number(b.r.price);
+      const savedVerdict = row => {
+        if (freeSearch || !prod.key || typeof Store === 'undefined' || !Store.matchFeedbackFor) return '';
+        const productKey = String(prod.key) + '|variant|' + String(prod.variantId || '');
+        return Store.matchFeedbackFor(productKey, { sourceId: 'torob', candidateId: row.random_key, matchTitle: torob.candidateTitle(row) })?.verdict || '';
+      };
       let firstError = null, successfulSearches = 0;
       for (const item of responses) {
         tried.push(item.q);
@@ -1288,7 +1364,7 @@ const Sources = (() => {
         const valid = res.results.filter(r => r && r.name1 && !r.is_adv && Number(r.price) > 0 && r.random_key);
         for (const r of valid) {
           const title = torob.candidateTitle(r);
-          const candidate = { r, ev: freeSearch ? freeSearchMatch(query, title) : torob.evalCand(prod, r), searchId: res.searchId, q: item.q, queryIndex: item.index };
+          const candidate = { r, ev: freeSearch ? freeSearchMatch(query, title) : torob.evalCand(prod, r), searchId: res.searchId, q: item.q, queryIndex: item.index, feedback: savedVerdict(r) };
           if (!candidate.ev.ok || candidate.ev.level === 'low') {
             rejected.add(r.random_key);
             if (!freeSearch && candidate.ev.flags.some(flag => ['model-mismatch', 'spec-mismatch', 'spec-unverified', 'brand-mismatch', 'category-mismatch', 'category-unverified', 'low-context', 'low-coverage'].includes(flag)) && nearMiss.size < 8 && !nearMiss.has(r.random_key)) nearMiss.set(r.random_key, { title, reason: candidate.ev.reasons[0] });
@@ -1347,7 +1423,7 @@ const Sources = (() => {
       const selectedGroup = productGroups.find(group => group.some(candidate => candidate.r.random_key === pick.r.random_key)) || [pick];
       const baseTitle = torob.candidateTitle(base);
       Log.info('torob', `محصول انتخاب‌شده: ${baseTitle} [${pick.ev.level} ${pick.ev.score}]`);
-      const records = selectedGroup.slice(0, TOROB_PRODUCT_RECORD_LIMIT);
+      const records = selectedGroup.filter(candidate => pick.feedback === 'wrong' || candidate.feedback !== 'wrong').slice(0, TOROB_PRODUCT_RECORD_LIMIT);
       if (selectedGroup.length > 1) Log.info('torob', `${U.toFa(selectedGroup.length)} رکورد هم‌محصول؛ بررسی ${U.toFa(records.length)} رکورد فروش`);
       if (selectedGroup.length > records.length) Log.warn('torob', `برای جلوگیری از درخواست زیاد، ${U.toFa(selectedGroup.length - records.length)} رکورد هم‌محصول بررسی نشد`);
       const sellerResults = await Promise.allSettled(records.map(candidate => torob.sellers(prod, candidate.r, candidate.ev, candidate.searchId)));
@@ -1470,18 +1546,22 @@ const Sources = (() => {
     if (variantCheck.status === 'mismatch') return { ok: false, score: 0, level: 'low', reasons: ['رنگ نتیجه با رنگ انتخاب‌شدهٔ صفحه متفاوت است'], flags: ['variant-mismatch'] };
     const options = { strict: true, brandAliases: aliases, variantTitle };
     const matches = titles.map(source => Match.evaluate(source, title, options));
+    const hardConflicts = ['model-mismatch', 'spec-mismatch', 'spec-unverified', 'brand-mismatch', 'category-mismatch', 'category-unverified', 'package-mismatch', 'package-unverified', 'variant-mismatch'];
+    if (matches[0]?.flags.some(flag => hardConflicts.includes(flag))) return matches[0];
     return matches.sort((a, b) => Number(b.ok) - Number(a.ok) || b.score - a.score)[0] || Match.evaluate(prod.title || '', title, options);
   }
   function freeSearchMatch(query, title) {
     const queryTokens = Match.searchTokens(query), titleTokens = Match.searchTokens(title);
     if (!queryTokens.length || !titleTokens.length) return { ok: false, score: 0, level: 'low', flags: [], reasons: [] };
+    const identity = Match.identityConflict(query, title, { strict: false });
+    if (identity) return identity;
     const queryCodes = Match.modelCodes(query), titleCodes = Match.modelCodes(title);
     const codeCompatible = (a, b) => a === b || (Math.min(a.length, b.length) >= 4 && (a.endsWith(b) || b.endsWith(a)));
     if (queryCodes.length && !queryCodes.every(a => titleCodes.some(b => codeCompatible(a, b)))) {
       return { ok: false, score: 0, level: 'low', flags: ['model-mismatch'], reasons: ['کد مدل با عبارت جست‌وجو متفاوت است'] };
     }
     const queryBrands = Match.brandFamilies(query), titleBrands = Match.brandFamilies(title);
-    if (queryBrands.length && titleBrands.length && !queryBrands.some(brand => titleBrands.includes(brand))) {
+    if (queryBrands.length && !queryBrands.some(brand => titleBrands.includes(brand))) {
       return { ok: false, score: 0, level: 'low', flags: ['brand-mismatch'], reasons: ['برند با عبارت جست‌وجو متفاوت است'] };
     }
     const queryTypes = Match.productTypes(query), titleTypes = Match.productTypes(title);
@@ -1489,6 +1569,8 @@ const Sources = (() => {
       return { ok: false, score: 0, level: 'low', flags: ['category-mismatch'], reasons: ['نوع کالا با عبارت جست‌وجو متفاوت است'] };
     }
     const querySpecs = Match.specs(query), titleSpecs = Match.specs(title);
+    if (['storage', 'ram', 'network'].some(unit => querySpecs[unit] && !titleSpecs[unit]))
+      return { ok: false, score: 0, level: 'low', flags: ['spec-unverified'], reasons: ['مشخصهٔ درخواستی در عنوان نتیجه مشخص نیست'] };
     for (const unit of Object.keys(querySpecs)) if (titleSpecs[unit] && ![...querySpecs[unit]].some(value => titleSpecs[unit].has(value))) {
       return { ok: false, score: 0, level: 'low', flags: ['spec-mismatch'], reasons: ['مشخصه با عبارت جست‌وجو متفاوت است'] };
     }
@@ -2589,7 +2671,7 @@ const Exporter = (() => {
     for (const x of (p?.local || [])) rows.push([key, p?.title || '', new Date(x.t).toISOString(), x.p, 'local', x.src || 'local']);
     return rows.map(r => r.map(q).join(',')).join('\n');
   }
-  const jsonAll = extra => JSON.stringify({ app: 'تخفیف‌سنج 15.2.70', exportedAt: new Date().toISOString(), db: Store.get(), ...extra }, null, 2);
+  const jsonAll = extra => JSON.stringify({ app: 'تخفیف‌سنج 15.2.71', exportedAt: new Date().toISOString(), db: Store.get(), ...extra }, null, 2);
   function matchFeedbackJson() {
     const seen = new Set(), samples = (Array.isArray(Store.get().matchFeedback) ? Store.get().matchFeedback : [])
       .filter(item => item && (item.verdict === 'correct' || item.verdict === 'wrong'))
@@ -3107,7 +3189,7 @@ svg text{font-family:inherit}
 
   const offerFeedbackControls = offer => {
     if (S.freeSearch || !S.product) return '';
-    const feedback = App.matchFeedback(offer), verdict = feedback?.verdict || '', index = S.offers.indexOf(offer), key = Model.matchFeedbackKey(offer), owner = `${S.product.key}|variant|${S.product.variantId || ''}`, editing = key === feedbackDraftKey && owner === feedbackDraftOwner;
+    const feedback = App.matchFeedback(offer), verdict = feedback?.verdict || '', index = S.offers.indexOf(offer), key = Model.matchFeedbackKeys(offer)[0], owner = `${S.product.key}|variant|${S.product.variantId || ''}`, editing = key === feedbackDraftKey && owner === feedbackDraftOwner;
     const reasonEditor = editing ? '<div class="offer-feedback-reason"><span class="select-shell"><select data-sel="feedbackReason" aria-label="دلیل اشتباه بودن پیشنهاد"><option value="">دلیل را انتخاب کنید…</option>' + Model.MATCH_FEEDBACK_REASONS.map(reason => '<option value="' + reason.id + '" ' + (feedbackDraftReason === reason.id ? 'selected' : '') + '>' + U.esc(reason.label) + '</option>').join('') + '</select></span><button type="button" class="btn sec icon-btn" data-act="saveMatchFeedback" title="ثبت گزارش محلی" ' + (Model.matchFeedbackReason(feedbackDraftReason) ? '' : 'disabled') + '>' + iconText('check', 'ثبت') + '</button><button type="button" class="btn sec icon-only" data-act="cancelMatchFeedback" title="انصراف" aria-label="انصراف">' + icon('close', 14) + '</button></div>' : '';
     return '<div class="offer-feedback" role="group" aria-label="بازخورد تطبیق">' +
       '<span class="offer-feedback-label">' + (verdict === 'correct' ? 'تطبیق تأییدشدهٔ شما' : '') + '</span>' +
@@ -3797,7 +3879,7 @@ svg text{font-family:inherit}
         const index = Number(t.dataset.offerIndex), offer = S.offers[index];
         if (!Number.isInteger(index) || !offer) return;
         if (a === 'matchFeedback' && t.dataset.verdict === 'wrong') {
-          feedbackDraftKey = Model.matchFeedbackKey(offer); feedbackDraftReason = App.matchFeedback(offer)?.reason || ''; feedbackDraftOwner = `${S.product.key}|variant|${S.product.variantId || ''}`;
+          feedbackDraftKey = Model.matchFeedbackKeys(offer)[0]; feedbackDraftReason = App.matchFeedback(offer)?.reason || ''; feedbackDraftOwner = `${S.product.key}|variant|${S.product.variantId || ''}`;
           render(); requestAnimationFrame(() => $('[data-sel="feedbackReason"]')?.focus()); return;
         }
         feedbackDraftKey = ''; feedbackDraftReason = ''; feedbackDraftOwner = '';
@@ -3805,7 +3887,7 @@ svg text{font-family:inherit}
         return;
       }
       else if (a === 'saveMatchFeedback') {
-        const offer = S.offers.find(item => Model.matchFeedbackKey(item) === feedbackDraftKey), reason = Model.matchFeedbackReason(feedbackDraftReason);
+        const offer = S.offers.find(item => Model.matchFeedbackKeys(item)[0] === feedbackDraftKey), reason = Model.matchFeedbackReason(feedbackDraftReason);
         if (!offer || !reason) return;
         feedbackDraftKey = ''; feedbackDraftReason = ''; feedbackDraftOwner = ''; App.setMatchFeedback(offer, 'wrong', reason); S.banner = 'گزارش اشتباه با دلیل، فقط روی این دستگاه ذخیره شد.'; return render();
       }
@@ -4029,7 +4111,7 @@ const Main = (() => {
     };
     const run = () => { try { check(); } catch (e) { Log.error('main', e.message); } };
     setTimeout(run, 600); setInterval(run, 1500);
-    Log.info('main', 'تخفیف‌سنج 15.2.70 آماده شد');
+    Log.info('main', 'تخفیف‌سنج 15.2.71 آماده شد');
   }
   return { init };
 })();

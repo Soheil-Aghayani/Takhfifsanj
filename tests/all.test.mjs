@@ -1,6 +1,45 @@
 import test from 'node:test'; import assert from 'node:assert/strict';
 import { makeEnv, J } from './test-env.mjs';
 
+test('match: accessories, model suffixes, package counts and explicit colors stay distinct', () => {
+  const { api, w } = makeEnv();
+  const check = (source, candidate) => api.Match.evaluate(source, candidate, { strict: true });
+  assert.equal(check('گوشی سامسونگ Galaxy A07', 'قاب گوشی سامسونگ Galaxy A07').flags[0], 'category-mismatch');
+  assert.equal(check('قاب گوشی سامسونگ Galaxy A07', 'گوشی سامسونگ Galaxy A07').flags[0], 'category-mismatch');
+  assert.equal(check('گوشی آیفون iPhone 15 Pro Max', 'گوشی آیفون iPhone 15 Pro').flags[0], 'model-mismatch');
+  assert.equal(check('گوشی آیفون iPhone 15 Pro', 'گوشی آیفون iPhone 15 Pro Max').flags[0], 'model-mismatch');
+  assert.equal(check('شیر میهن بسته ۲ عددی', 'شیر میهن بسته ۳ عددی').flags[0], 'package-mismatch');
+  assert.equal(check('شیر میهن بسته ۲ عددی', 'شیر میهن').flags[0], 'package-unverified');
+  assert.equal(check('هدفون سامسونگ A07 مشکی', 'هدفون سامسونگ A07 سفید').flags[0], 'variant-mismatch');
+  w.close();
+});
+
+test('match: storage and network must be confirmed when specified', () => {
+  const { api, w } = makeEnv();
+  const source = 'گوشی سامسونگ Galaxy A07 4G حافظه 64 رم 4';
+  assert.equal(api.Match.evaluate(source, 'گوشی سامسونگ Galaxy A07', { strict: true }).flags[0], 'spec-unverified');
+  assert.equal(api.Match.evaluate(source, 'گوشی سامسونگ Galaxy A07 5G حافظه 64 رم 4', { strict: true }).flags[0], 'spec-mismatch');
+  assert.equal(api.Match.evaluate(source, 'گوشی سامسونگ Galaxy A07 4G حافظه 128 رم 64', { strict: true }).ok, false);
+  w.close();
+});
+
+test('feedback: seller reports stay local to the seller and product reports affect Torob ranking', async () => {
+  const { api, w } = makeEnv(); api.Store.load();
+  const title = 'هدفون سامسونگ A07', product = { key: 'shop:1', id: '1', title, variantId: '' };
+  const productKey = 'shop:1|variant|';
+  const offer = { sourceId: 'torob', candidateId: 'bad', matchTitle: title, seller: 'فروشنده یک' };
+  api.Store.setMatchFeedback(productKey, title, offer, 'wrong', { reason: 'seller' });
+  assert.equal(api.Store.matchFeedbackFor(productKey, offer)?.reason, 'seller');
+  assert.equal(api.Store.matchFeedbackFor(productKey, { ...offer, seller: 'فروشنده دو' }), null);
+  api.Store.setMatchFeedback(productKey, title, offer, 'wrong', { reason: 'model' });
+  const originalSearch = api.Sources.torob.search, originalSellers = api.Sources.torob.sellers;
+  api.Sources.torob.search = async () => ({ results: ['bad', 'good'].map(random_key => ({ random_key, name1: title, price: 1000 })) });
+  api.Sources.torob.sellers = async (_, row) => [{ ...offer, candidateId: row.random_key, price: 1000, flags: [] }];
+  const result = await api.Sources.torob.fetch(product);
+  assert.equal(result.chosenKey, 'good');
+  api.Sources.torob.search = originalSearch; api.Sources.torob.sellers = originalSellers; w.close();
+});
+
 test('panel lifecycle: survives transient markup loss and respects navigation and manual opening', () => {
   const { api, w } = makeEnv();
   const lifecycle = api.PanelLifecycle.create();

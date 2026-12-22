@@ -396,7 +396,7 @@ svg text{font-family:inherit}
 
   const offerFeedbackControls = offer => {
     if (S.freeSearch || !S.product) return '';
-    const feedback = App.matchFeedback(offer), verdict = feedback?.verdict || '', index = S.offers.indexOf(offer), key = Model.matchFeedbackKey(offer), owner = `${S.product.key}|variant|${S.product.variantId || ''}`, editing = key === feedbackDraftKey && owner === feedbackDraftOwner;
+    const feedback = App.matchFeedback(offer), verdict = feedback?.verdict || '', index = S.offers.indexOf(offer), key = Model.matchFeedbackKeys(offer)[0], owner = `${S.product.key}|variant|${S.product.variantId || ''}`, editing = key === feedbackDraftKey && owner === feedbackDraftOwner;
     const reasonEditor = editing ? '<div class="offer-feedback-reason"><span class="select-shell"><select data-sel="feedbackReason" aria-label="دلیل اشتباه بودن پیشنهاد"><option value="">دلیل را انتخاب کنید…</option>' + Model.MATCH_FEEDBACK_REASONS.map(reason => '<option value="' + reason.id + '" ' + (feedbackDraftReason === reason.id ? 'selected' : '') + '>' + U.esc(reason.label) + '</option>').join('') + '</select></span><button type="button" class="btn sec icon-btn" data-act="saveMatchFeedback" title="ثبت گزارش محلی" ' + (Model.matchFeedbackReason(feedbackDraftReason) ? '' : 'disabled') + '>' + iconText('check', 'ثبت') + '</button><button type="button" class="btn sec icon-only" data-act="cancelMatchFeedback" title="انصراف" aria-label="انصراف">' + icon('close', 14) + '</button></div>' : '';
     return '<div class="offer-feedback" role="group" aria-label="بازخورد تطبیق">' +
       '<span class="offer-feedback-label">' + (verdict === 'correct' ? 'تطبیق تأییدشدهٔ شما' : '') + '</span>' +
@@ -1086,7 +1086,7 @@ svg text{font-family:inherit}
         const index = Number(t.dataset.offerIndex), offer = S.offers[index];
         if (!Number.isInteger(index) || !offer) return;
         if (a === 'matchFeedback' && t.dataset.verdict === 'wrong') {
-          feedbackDraftKey = Model.matchFeedbackKey(offer); feedbackDraftReason = App.matchFeedback(offer)?.reason || ''; feedbackDraftOwner = `${S.product.key}|variant|${S.product.variantId || ''}`;
+          feedbackDraftKey = Model.matchFeedbackKeys(offer)[0]; feedbackDraftReason = App.matchFeedback(offer)?.reason || ''; feedbackDraftOwner = `${S.product.key}|variant|${S.product.variantId || ''}`;
           render(); requestAnimationFrame(() => $('[data-sel="feedbackReason"]')?.focus()); return;
         }
         feedbackDraftKey = ''; feedbackDraftReason = ''; feedbackDraftOwner = '';
@@ -1094,7 +1094,7 @@ svg text{font-family:inherit}
         return;
       }
       else if (a === 'saveMatchFeedback') {
-        const offer = S.offers.find(item => Model.matchFeedbackKey(item) === feedbackDraftKey), reason = Model.matchFeedbackReason(feedbackDraftReason);
+        const offer = S.offers.find(item => Model.matchFeedbackKeys(item)[0] === feedbackDraftKey), reason = Model.matchFeedbackReason(feedbackDraftReason);
         if (!offer || !reason) return;
         feedbackDraftKey = ''; feedbackDraftReason = ''; feedbackDraftOwner = ''; App.setMatchFeedback(offer, 'wrong', reason); S.banner = 'گزارش اشتباه با دلیل، فقط روی این دستگاه ذخیره شد.'; return render();
       }

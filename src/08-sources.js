@@ -177,9 +177,9 @@ const Sources = (() => {
       const primaryTitle = prod.title || titles[0] || '';
       const variantTitle = prod.variantTitle || '';
       const primary = Match.evaluate(primaryTitle, ct, { strict: true, brandAliases, variantTitle });
-      const hardConflicts = ['model-mismatch', 'spec-mismatch', 'brand-mismatch', 'category-mismatch', 'category-unverified', 'low-context', 'variant-mismatch'];
+      const hardConflicts = ['model-mismatch', 'spec-mismatch', 'spec-unverified', 'brand-mismatch', 'category-mismatch', 'category-unverified', 'package-mismatch', 'package-unverified', 'low-context', 'variant-mismatch'];
       if (primary.flags.some(flag => hardConflicts.includes(flag))) return primary;
-      const alternatives = titles.filter(title => title !== primaryTitle).map(title => Match.evaluate(title, ct, { brandAliases, variantTitle }));
+      const alternatives = titles.filter(title => title !== primaryTitle).map(title => Match.evaluate(title, ct, { strict: true, brandAliases, variantTitle }));
       return [primary, ...alternatives].filter(ev => ev.ok).sort((a, b) => b.score - a.score)[0] || primary;
     },
     async sellers(prod, base, ev, searchId, { freeSearch = false } = {}) {
@@ -249,7 +249,13 @@ const Sources = (() => {
       }
       const rank = { high: 0, medium: 1, low: 2 };
       const variantRank = candidate => candidate.ev.flags.includes('variant-unverified') ? 1 : 0;
-      const compareCandidates = (a, b) => variantRank(a) - variantRank(b) || rank[a.ev.level] - rank[b.ev.level] || b.ev.score - a.ev.score || a.queryIndex - b.queryIndex || Number(a.r.price) - Number(b.r.price);
+      const feedbackRank = candidate => candidate.feedback === 'correct' ? 0 : candidate.feedback === 'wrong' ? 2 : 1;
+      const compareCandidates = (a, b) => feedbackRank(a) - feedbackRank(b) || variantRank(a) - variantRank(b) || rank[a.ev.level] - rank[b.ev.level] || b.ev.score - a.ev.score || a.queryIndex - b.queryIndex || Number(a.r.price) - Number(b.r.price);
+      const savedVerdict = row => {
+        if (freeSearch || !prod.key || typeof Store === 'undefined' || !Store.matchFeedbackFor) return '';
+        const productKey = String(prod.key) + '|variant|' + String(prod.variantId || '');
+        return Store.matchFeedbackFor(productKey, { sourceId: 'torob', candidateId: row.random_key, matchTitle: torob.candidateTitle(row) })?.verdict || '';
+      };
       let firstError = null, successfulSearches = 0;
       for (const item of responses) {
         tried.push(item.q);
@@ -265,7 +271,7 @@ const Sources = (() => {
         const valid = res.results.filter(r => r && r.name1 && !r.is_adv && Number(r.price) > 0 && r.random_key);
         for (const r of valid) {
           const title = torob.candidateTitle(r);
-          const candidate = { r, ev: freeSearch ? freeSearchMatch(query, title) : torob.evalCand(prod, r), searchId: res.searchId, q: item.q, queryIndex: item.index };
+          const candidate = { r, ev: freeSearch ? freeSearchMatch(query, title) : torob.evalCand(prod, r), searchId: res.searchId, q: item.q, queryIndex: item.index, feedback: savedVerdict(r) };
           if (!candidate.ev.ok || candidate.ev.level === 'low') {
             rejected.add(r.random_key);
             if (!freeSearch && candidate.ev.flags.some(flag => ['model-mismatch', 'spec-mismatch', 'spec-unverified', 'brand-mismatch', 'category-mismatch', 'category-unverified', 'low-context', 'low-coverage'].includes(flag)) && nearMiss.size < 8 && !nearMiss.has(r.random_key)) nearMiss.set(r.random_key, { title, reason: candidate.ev.reasons[0] });
@@ -324,7 +330,7 @@ const Sources = (() => {
       const selectedGroup = productGroups.find(group => group.some(candidate => candidate.r.random_key === pick.r.random_key)) || [pick];
       const baseTitle = torob.candidateTitle(base);
       Log.info('torob', `محصول انتخاب‌شده: ${baseTitle} [${pick.ev.level} ${pick.ev.score}]`);
-      const records = selectedGroup.slice(0, TOROB_PRODUCT_RECORD_LIMIT);
+      const records = selectedGroup.filter(candidate => pick.feedback === 'wrong' || candidate.feedback !== 'wrong').slice(0, TOROB_PRODUCT_RECORD_LIMIT);
       if (selectedGroup.length > 1) Log.info('torob', `${U.toFa(selectedGroup.length)} رکورد هم‌محصول؛ بررسی ${U.toFa(records.length)} رکورد فروش`);
       if (selectedGroup.length > records.length) Log.warn('torob', `برای جلوگیری از درخواست زیاد، ${U.toFa(selectedGroup.length - records.length)} رکورد هم‌محصول بررسی نشد`);
       const sellerResults = await Promise.allSettled(records.map(candidate => torob.sellers(prod, candidate.r, candidate.ev, candidate.searchId)));
@@ -447,18 +453,22 @@ const Sources = (() => {
     if (variantCheck.status === 'mismatch') return { ok: false, score: 0, level: 'low', reasons: ['رنگ نتیجه با رنگ انتخاب‌شدهٔ صفحه متفاوت است'], flags: ['variant-mismatch'] };
     const options = { strict: true, brandAliases: aliases, variantTitle };
     const matches = titles.map(source => Match.evaluate(source, title, options));
+    const hardConflicts = ['model-mismatch', 'spec-mismatch', 'spec-unverified', 'brand-mismatch', 'category-mismatch', 'category-unverified', 'package-mismatch', 'package-unverified', 'variant-mismatch'];
+    if (matches[0]?.flags.some(flag => hardConflicts.includes(flag))) return matches[0];
     return matches.sort((a, b) => Number(b.ok) - Number(a.ok) || b.score - a.score)[0] || Match.evaluate(prod.title || '', title, options);
   }
   function freeSearchMatch(query, title) {
     const queryTokens = Match.searchTokens(query), titleTokens = Match.searchTokens(title);
     if (!queryTokens.length || !titleTokens.length) return { ok: false, score: 0, level: 'low', flags: [], reasons: [] };
+    const identity = Match.identityConflict(query, title, { strict: false });
+    if (identity) return identity;
     const queryCodes = Match.modelCodes(query), titleCodes = Match.modelCodes(title);
     const codeCompatible = (a, b) => a === b || (Math.min(a.length, b.length) >= 4 && (a.endsWith(b) || b.endsWith(a)));
     if (queryCodes.length && !queryCodes.every(a => titleCodes.some(b => codeCompatible(a, b)))) {
       return { ok: false, score: 0, level: 'low', flags: ['model-mismatch'], reasons: ['کد مدل با عبارت جست‌وجو متفاوت است'] };
     }
     const queryBrands = Match.brandFamilies(query), titleBrands = Match.brandFamilies(title);
-    if (queryBrands.length && titleBrands.length && !queryBrands.some(brand => titleBrands.includes(brand))) {
+    if (queryBrands.length && !queryBrands.some(brand => titleBrands.includes(brand))) {
       return { ok: false, score: 0, level: 'low', flags: ['brand-mismatch'], reasons: ['برند با عبارت جست‌وجو متفاوت است'] };
     }
     const queryTypes = Match.productTypes(query), titleTypes = Match.productTypes(title);
@@ -466,6 +476,8 @@ const Sources = (() => {
       return { ok: false, score: 0, level: 'low', flags: ['category-mismatch'], reasons: ['نوع کالا با عبارت جست‌وجو متفاوت است'] };
     }
     const querySpecs = Match.specs(query), titleSpecs = Match.specs(title);
+    if (['storage', 'ram', 'network'].some(unit => querySpecs[unit] && !titleSpecs[unit]))
+      return { ok: false, score: 0, level: 'low', flags: ['spec-unverified'], reasons: ['مشخصهٔ درخواستی در عنوان نتیجه مشخص نیست'] };
     for (const unit of Object.keys(querySpecs)) if (titleSpecs[unit] && ![...querySpecs[unit]].some(value => titleSpecs[unit].has(value))) {
       return { ok: false, score: 0, level: 'low', flags: ['spec-mismatch'], reasons: ['مشخصه با عبارت جست‌وجو متفاوت است'] };
     }
