@@ -7,6 +7,7 @@
     "build": "node build.mjs && node extension/build-ext.mjs",
     "build:userscript": "node build.mjs",
     "build:extension": "node extension/build-ext.mjs",
+    "clean:local-releases": "node scripts/clean-local-releases.mjs --apply",
     "test": "node --test tests/all.test.mjs extension/tests/ext.test.mjs",
     "test:visual": "node tests/visual-regression.mjs",
     "update:visual": "node tests/visual-regression.mjs --update"
