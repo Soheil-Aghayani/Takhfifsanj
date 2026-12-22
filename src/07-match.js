@@ -48,6 +48,7 @@ const Match = (() => {
   }
   const SPEC_LABELS = { length: 'طول', storage: 'حافظهٔ داخلی', ram: 'رم', network: 'نسل شبکه' };
   const BRAND_FAMILIES = [
+    ['logitech', ['لاجیتک', 'لاجی تک', 'logitech']],
     ['bandd', ['بی اند دی', 'بیانددی', 'بی انددی', 'b&d', 'b and d', 'bandd']],
     ['romoss', ['romoss', 'روموس', 'رومس']], ['baseus', ['baseus', 'باسئوس', 'بیسوس']],
     ['sadoer', ['sadoer', 'سادور', 'سادوئر']],
@@ -168,8 +169,12 @@ const Match = (() => {
       return { ok: false, score: 0, level: 'low', reasons: ['نوع کالای نتیجه برای تأیید تطبیق مشخص نیست'], flags: ['category-unverified'] };
     return null;
   }
+  function usableBrand(value) {
+    const name = U.normalize(value);
+    return name && !['متفرقه', 'بدون برند', 'other', 'others', 'no brand', 'generic', 'miscellaneous'].includes(name);
+  }
   function brandMismatch(brandAliases, candidate, strict) {
-    const aliases = [...new Set((Array.isArray(brandAliases) ? brandAliases : [brandAliases]).filter(Boolean).map(U.normalize).filter(x => x.length >= 2))];
+    const aliases = [...new Set((Array.isArray(brandAliases) ? brandAliases : [brandAliases]).filter(usableBrand).map(U.normalize).filter(x => x.length >= 2))];
     const expected = [...new Set(aliases.flatMap(brandFamilies))];
     const found = brandFamilies(candidate);
     const familyMatch = found.some(id => expected.includes(id));
@@ -335,6 +340,6 @@ const Match = (() => {
     if (level === 'low') flags.push('suspicious');
     return { ok: true, score: +score.toFixed(2), level, reasons, flags };
   }
-  return { baseline, modelCodes, modelCodeMatch, specs, specCompatibility, brandFamilies, productTypes, productKind, modelSuffixes, packageCount, identityConflict, colors, variantCompatibility, evaluate, evidence, broadenedQuery, searchTokens,
+  return { baseline, usableBrand, modelCodes, modelCodeMatch, specs, specCompatibility, brandFamilies, productTypes, productKind, modelSuffixes, packageCount, identityConflict, colors, variantCompatibility, evaluate, evidence, broadenedQuery, searchTokens,
     formatSpec: formatEvidenceSpec, brandLabel: id => BRAND_LABELS[id] || id, typeLabel: id => TYPE_LABELS[id] || id, specLabel: unit => EVIDENCE_LABELS[unit] || unit };
 })();

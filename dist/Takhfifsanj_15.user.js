@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         تخفیف‌سنج
 // @namespace    ghafel-com-pro
-// @version      15.2.74
+// @version      15.2.75
 // @description  مقایسهٔ قیمت فروشندگان، تاریخچهٔ قیمت دیجی‌کالا، بازرس تخفیف، واچ‌لیست و هشدار قیمت
 // @author       GHAFEL_com (Original Creator)
 // @contributor  RealMahdi_a (Upgrade & Development)
@@ -24,7 +24,7 @@
 // @noframes
 // @run-at       document-idle
 // ==/UserScript==
-/* تخفیف‌سنج 15.2.74 — Original Creator: GHAFEL_com (https://t.me/GHAFEL_com) · Upgrade & Development: RealMahdi_a (https://t.me/RealMahdi_a) · Website: https://aqilistudio.ir/
+/* تخفیف‌سنج 15.2.75 — Original Creator: GHAFEL_com (https://t.me/GHAFEL_com) · Upgrade & Development: RealMahdi_a (https://t.me/RealMahdi_a) · Website: https://aqilistudio.ir/
    Built from readable modules in /src. The 8.7 engine logic is preserved in src/06-extract.js (extraction),
    src/07-match.js (baseline rule) and src/08-sources.js (Torob flow). */
 (function () {
@@ -808,6 +808,7 @@ const Match = (() => {
   }
   const SPEC_LABELS = { length: 'طول', storage: 'حافظهٔ داخلی', ram: 'رم', network: 'نسل شبکه' };
   const BRAND_FAMILIES = [
+    ['logitech', ['لاجیتک', 'لاجی تک', 'logitech']],
     ['bandd', ['بی اند دی', 'بیانددی', 'بی انددی', 'b&d', 'b and d', 'bandd']],
     ['romoss', ['romoss', 'روموس', 'رومس']], ['baseus', ['baseus', 'باسئوس', 'بیسوس']],
     ['sadoer', ['sadoer', 'سادور', 'سادوئر']],
@@ -928,8 +929,12 @@ const Match = (() => {
       return { ok: false, score: 0, level: 'low', reasons: ['نوع کالای نتیجه برای تأیید تطبیق مشخص نیست'], flags: ['category-unverified'] };
     return null;
   }
+  function usableBrand(value) {
+    const name = U.normalize(value);
+    return name && !['متفرقه', 'بدون برند', 'other', 'others', 'no brand', 'generic', 'miscellaneous'].includes(name);
+  }
   function brandMismatch(brandAliases, candidate, strict) {
-    const aliases = [...new Set((Array.isArray(brandAliases) ? brandAliases : [brandAliases]).filter(Boolean).map(U.normalize).filter(x => x.length >= 2))];
+    const aliases = [...new Set((Array.isArray(brandAliases) ? brandAliases : [brandAliases]).filter(usableBrand).map(U.normalize).filter(x => x.length >= 2))];
     const expected = [...new Set(aliases.flatMap(brandFamilies))];
     const found = brandFamilies(candidate);
     const familyMatch = found.some(id => expected.includes(id));
@@ -1095,7 +1100,7 @@ const Match = (() => {
     if (level === 'low') flags.push('suspicious');
     return { ok: true, score: +score.toFixed(2), level, reasons, flags };
   }
-  return { baseline, modelCodes, modelCodeMatch, specs, specCompatibility, brandFamilies, productTypes, productKind, modelSuffixes, packageCount, identityConflict, colors, variantCompatibility, evaluate, evidence, broadenedQuery, searchTokens,
+  return { baseline, usableBrand, modelCodes, modelCodeMatch, specs, specCompatibility, brandFamilies, productTypes, productKind, modelSuffixes, packageCount, identityConflict, colors, variantCompatibility, evaluate, evidence, broadenedQuery, searchTokens,
     formatSpec: formatEvidenceSpec, brandLabel: id => BRAND_LABELS[id] || id, typeLabel: id => TYPE_LABELS[id] || id, specLabel: unit => EVIDENCE_LABELS[unit] || unit };
 })();
 
@@ -1180,19 +1185,31 @@ const Sources = (() => {
       const shortEnglish = en ? Extract.coreTitle(en) : '';
       const aliases = Array.isArray(prod.brandAliases) ? prod.brandAliases : [prod.brandAliases];
       const knownBrands = Match.brandFamilies(core);
-      if (knownBrands.includes('bandd') && /لاک/.test(core) && /^n\d+$/i.test(codeQuery)) {
-        const shade = codeQuery.toUpperCase();
-        return [...new Set(['لاک ناخن بی اند دی ' + shade, 'لاک ناخن B&D ' + shade, core])];
+      const metadata = [prod.brandEn, ...aliases, prod.brand].filter(Match.usableBrand);
+      const shortCode = codeQuery && codeQuery.length <= 3;
+      const family = knownBrands.length === 1 ? knownBrands[0] : '';
+      const searchableBrand = metadata.find(x => /[a-z]/i.test(x)) || (shortCode && family ? Match.brandLabel(family) : '');
+      if (shortCode && codes.length === 1) {
+        const words = Match.searchTokens(core).filter(word =>
+          word !== codeQuery && word !== family && !SEARCH_QUERY_NOISE.has(word));
+        const context = words.slice(0, 3).join(' ');
+        const code = codeQuery.toUpperCase();
+        const local = [prefix.replace(/(?:^| )شماره(?= |$)/g, '').trim(), code].filter(Boolean).join(' ');
+        const alternate = [context, searchableBrand, code].filter(Boolean).join(' ');
+        return [...new Set([local, alternate, core, shortEnglish].filter(q => q && U.normalize(q) !== codeQuery))].slice(0, 4);
       }
-      const shortCodeBrand = codeQuery.length <= 3 && knownBrands.length === 1 ? Match.brandLabel(knownBrands[0]) : '';
-      const searchableBrand = [prod.brandEn, ...aliases, prod.brand].find(x => /[a-z]/i.test(String(x || ''))) || shortCodeBrand;
       const brandCodeQuery = searchableBrand && codeQuery ? `${String(searchableBrand).trim()} ${codeQuery}` : '';
       const liters = Match.specs(prod.title).l;
       const capacityQuery = liters?.size === 1 && prefix ? `${prefix} ${[...liters][0]} لیتر` : '';
       const candidates = codes.length
         ? [brandCodeQuery, focused, ...(brandCodeQuery ? [] : [codeQuery]), core, shortEnglish]
         : [core, capacityQuery, searchTokens(core).slice(0, 5).join(' '), shortEnglish];
-      return [...new Set(candidates.map(x => String(x || '').trim()).filter(Boolean))].slice(0, 4);
+      const distinct = new Map();
+      for (const candidate of candidates) {
+        const key = U.normalize(candidate);
+        if (key && !distinct.has(key)) distinct.set(key, candidate.trim());
+      }
+      return [...distinct.values()].slice(0, 4);
     },
     candidateTitle,
     candidateProfile(r) {
@@ -1374,11 +1391,19 @@ const Sources = (() => {
         throw error;
       }
       const responses = [];
+      const primaryCodes = Match.modelCodes(prod.title);
+      const hasSpecificCode = primaryCodes.some(code => /[a-z]/.test(code) && code.length >= 4);
       for (let index = 0; index < qs.length; index++) {
         const q = qs[index];
         try {
           const res = await torob.search(q);
           responses.push({ q, index, res });
+          // Avoid redundant searches when a full, unambiguous model already matched.
+          if (!freeSearch && hasSpecificCode && res.results.some(row => {
+            if (!row?.random_key || row.is_adv || !(Number(row.price) > 0)) return false;
+            const verdict = torob.evalCand(prod, row);
+            return verdict.ok && verdict.level === 'high' && !verdict.flags.includes('variant-unverified');
+          })) break;
           if (freeSearch && res.results.some(row => row?.random_key && Number(row.price) > 0 && !row.is_adv && freeSearchMatch(query, torob.candidateTitle(row)).ok)) break;
         }
         catch (error) {
@@ -2722,7 +2747,7 @@ const Exporter = (() => {
     for (const x of (p?.local || [])) rows.push([key, p?.title || '', new Date(x.t).toISOString(), x.p, 'local', x.src || 'local']);
     return rows.map(r => r.map(q).join(',')).join('\n');
   }
-  const jsonAll = extra => JSON.stringify({ app: 'تخفیف‌سنج 15.2.74', exportedAt: new Date().toISOString(), db: Store.get(), ...extra }, null, 2);
+  const jsonAll = extra => JSON.stringify({ app: 'تخفیف‌سنج 15.2.75', exportedAt: new Date().toISOString(), db: Store.get(), ...extra }, null, 2);
   function matchFeedbackJson() {
     const seen = new Set(), samples = (Array.isArray(Store.get().matchFeedback) ? Store.get().matchFeedback : [])
       .filter(item => item && (item.verdict === 'correct' || item.verdict === 'wrong'))
@@ -4168,7 +4193,7 @@ const Main = (() => {
     };
     const run = () => { try { check(); } catch (e) { Log.error('main', e.message); } };
     setTimeout(run, 600); setInterval(run, 1500);
-    Log.info('main', 'تخفیف‌سنج 15.2.74 آماده شد');
+    Log.info('main', 'تخفیف‌سنج 15.2.75 آماده شد');
   }
   return { init };
 })();
