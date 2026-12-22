@@ -48,6 +48,7 @@ const Match = (() => {
   }
   const SPEC_LABELS = { length: 'طول', storage: 'حافظهٔ داخلی', ram: 'رم', network: 'نسل شبکه' };
   const BRAND_FAMILIES = [
+    ['bandd', ['بی اند دی', 'بیانددی', 'بی انددی', 'b&d', 'b and d', 'bandd']],
     ['romoss', ['romoss', 'روموس', 'رومس']], ['baseus', ['baseus', 'باسئوس', 'بیسوس']],
     ['sadoer', ['sadoer', 'سادور', 'سادوئر']],
     ['hiska', ['hiska', 'هیسکا']], ['onikuma', ['onikuma', 'اونیکوما', 'آنیکوما']],
@@ -88,7 +89,7 @@ const Match = (() => {
       ['فلوئیدی', 'فلوئید'], ['فلویید', 'فلوئید'], ['بلوتوثی', 'بلوتوث'], ['ضدآفتاب', 'ضد آفتاب'], ['sunscreen', 'ضد آفتاب'], ['بی رنگ', 'invisible'], ['نامرئی', 'invisible']];
     for (const [from, to] of words.sort((a, b) => b[0].length - a[0].length)) text = text.split(' ' + from + ' ').join(' ' + to + ' ');
     text = text.replace(/(\d+)\s+(گیگابایت|گیگ|gb|میلی لیتر|ml)(?=\s)/g, (_, n, unit) => n + (/^(گیگابایت|گیگ|gb)$/.test(unit) ? 'gb' : 'ml'));
-    return [...new Set(text.trim().split(/\s+/).filter(token => token && !U.STOP.has(token) && !['model', 'ظرفیت'].includes(token)))];
+    return [...new Set(text.trim().split(/\s+/).filter(token => token && !U.STOP.has(token) && !['model', 'ظرفیت', 'شماره'].includes(token)))];
   }
   function brandFamilies(raw) {
     const text = ' ' + U.normalize(raw) + ' ';
@@ -228,7 +229,7 @@ const Match = (() => {
   }
   const EVIDENCE_LABELS = { length: 'طول', storage: 'حافظهٔ داخلی', ram: 'رم', network: 'نسل شبکه', ml: 'حجم', l: 'حجم', gb: 'ظرفیت', tb: 'ظرفیت', kg: 'وزن', g: 'وزن', mah: 'ظرفیت باتری', w: 'توان', inch: 'اندازه', cm: 'اندازه', mm: 'اندازه', channel: 'کانال', spf: 'شاخص SPF' };
   const EVIDENCE_UNITS = { ml: 'میلی‌لیتر', l: 'لیتر', gb: 'گیگابایت', tb: 'ترابایت', kg: 'کیلوگرم', g: 'گرم', mah: 'میلی‌آمپر‌ساعت', w: 'وات', inch: 'اینچ', cm: 'سانتی‌متر', mm: 'میلی‌متر', channel: 'کاناله', spf: '' };
-  const BRAND_LABELS = { romoss: 'Romoss', baseus: 'Baseus', sadoer: 'Sadoer', hiska: 'Hiska', onikuma: 'Onikuma', mcdodo: 'Mcdodo', anker: 'Anker', xiaomi: 'Xiaomi', samsung: 'Samsung', apple: 'Apple', huawei: 'Huawei', ugreen: 'Ugreen', ldnio: 'LDNIO', prime: 'Prime', defacto: 'DeFacto', hoco: 'Hoco', borofone: 'Borofone' };
+  const BRAND_LABELS = { bandd: 'B&D', romoss: 'Romoss', baseus: 'Baseus', sadoer: 'Sadoer', hiska: 'Hiska', onikuma: 'Onikuma', mcdodo: 'Mcdodo', anker: 'Anker', xiaomi: 'Xiaomi', samsung: 'Samsung', apple: 'Apple', huawei: 'Huawei', ugreen: 'Ugreen', ldnio: 'LDNIO', prime: 'Prime', defacto: 'DeFacto', hoco: 'Hoco', borofone: 'Borofone' };
   const TYPE_LABELS = { 'sun-care': 'ضدآفتاب', headphones: 'هدفون', speakers: 'اسپیکر', cables: 'کابل', chargers: 'شارژر', 'power-banks': 'پاوربانک' };
   function formatEvidenceSpec(unit, values) {
     return [...values].sort((a, b) => a - b).map(value => {

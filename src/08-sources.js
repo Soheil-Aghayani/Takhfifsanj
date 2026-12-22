@@ -77,6 +77,10 @@ const Sources = (() => {
       const shortEnglish = en ? Extract.coreTitle(en) : '';
       const aliases = Array.isArray(prod.brandAliases) ? prod.brandAliases : [prod.brandAliases];
       const knownBrands = Match.brandFamilies(core);
+      if (knownBrands.includes('bandd') && /لاک/.test(core) && /^n\d+$/i.test(codeQuery)) {
+        const shade = codeQuery.toUpperCase();
+        return [...new Set(['لاک ناخن بی اند دی ' + shade, 'لاک ناخن B&D ' + shade, core])];
+      }
       const shortCodeBrand = codeQuery.length <= 3 && knownBrands.length === 1 ? Match.brandLabel(knownBrands[0]) : '';
       const searchableBrand = [prod.brandEn, ...aliases, prod.brand].find(x => /[a-z]/i.test(String(x || ''))) || shortCodeBrand;
       const brandCodeQuery = searchableBrand && codeQuery ? `${String(searchableBrand).trim()} ${codeQuery}` : '';

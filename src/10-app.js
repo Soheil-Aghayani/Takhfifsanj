@@ -309,7 +309,7 @@ const App = (() => {
       try {
         const r = await reg[id].fetch(p, { ...opts, query: freeSearch ? searchQuery : opts.query, freeSearch });
         if (generation !== state.compareGeneration) return;
-        state.sources[id] = { status: r.status, count: r.offers.length, note: r.note || '', error: r.error || '', nearMiss: r.nearMiss || [], candidates: r.candidates || [], chosenKey: r.chosenKey || '', query: r.query || '', tried: r.tried || [], ts: Date.now() };
+        state.sources[id] = { status: r.status === 'no-match' && r.rejected === 0 && !r.nearMiss?.length ? 'empty' : r.status, count: r.offers.length, note: r.note || '', error: r.error || '', nearMiss: r.nearMiss || [], candidates: r.candidates || [], chosenKey: r.chosenKey || '', query: r.query || '', tried: r.tried || [], ts: Date.now() };
         state.offers.push(...r.offers);
       } catch (e) { if (generation !== state.compareGeneration) return; state.sources[id] = { status: 'error', count: 0, error: e.message, ts: Date.now() }; Log.error(id, e.message); }
       emit();

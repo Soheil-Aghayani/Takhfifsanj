@@ -206,6 +206,18 @@ test('match: cable lengths normalize across units and reject conflicting or mixe
   assert.ok(api.Match.specCompatibility(source, 'کابل تبدیل USB-C به USB-C انکر مدل A8753').missing.includes('length'));
 });
 
+test('Torob: B&D polish shade survives generic brand metadata', () => {
+  const { api } = makeEnv();
+  const product = { title: 'لاک ناخن بی اند دی شماره N28', brand: 'متفرقه' };
+  const torob = api.Sources.torob;
+  assert.deepEqual(Array.from(torob.queries(product)).slice(0, 2), ['لاک ناخن بی اند دی N28', 'لاک ناخن B&D N28']);
+  const match = name1 => torob.evalCand(product, { name1 }).ok;
+  assert.equal(match('لاک ناخن بی اند دی N28 رنگ شیرشکلاتی حجم ۱۰ میل'), true);
+  assert.equal(match('لاک ناخن B&D N28'), true);
+  assert.equal(match('لاک ناخن B&D N29'), false);
+  assert.equal(match('لاک ناخن برند دیگر N28'), false);
+});
+
 test('pressure cooker capacity remains a specification and appears in Torob search', () => {
   const { api } = makeEnv();
   const title = 'زودپز تفال مدل Clipso Minut Easy گنجایش 6 لیتر';
