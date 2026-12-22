@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         تخفیف‌سنج
 // @namespace    ghafel-com-pro
-// @version      15.2.71
+// @version      15.2.72
 // @description  مقایسهٔ قیمت فروشندگان، تاریخچهٔ قیمت دیجی‌کالا، بازرس تخفیف، واچ‌لیست و هشدار قیمت
 // @author       GHAFEL_com (Original Creator)
 // @contributor  RealMahdi_a (Upgrade & Development)
@@ -24,7 +24,7 @@
 // @noframes
 // @run-at       document-idle
 // ==/UserScript==
-/* تخفیف‌سنج 15.2.71 — Original Creator: GHAFEL_com (https://t.me/GHAFEL_com) · Upgrade & Development: RealMahdi_a (https://t.me/RealMahdi_a) · Website: https://aqilistudio.ir/
+/* تخفیف‌سنج 15.2.72 — Original Creator: GHAFEL_com (https://t.me/GHAFEL_com) · Upgrade & Development: RealMahdi_a (https://t.me/RealMahdi_a) · Website: https://aqilistudio.ir/
    Built from readable modules in /src. The 8.7 engine logic is preserved in src/06-extract.js (extraction),
    src/07-match.js (baseline rule) and src/08-sources.js (Torob flow). */
 (function () {
@@ -770,7 +770,7 @@ const Match = (() => {
   }
   // Model codes: Latin letters + digits ("YRB/22" -> yrb22, "A07" -> a07, "64GB" -> 64gb).
   function modelCodes(raw) {
-    const t = U.digits(raw).replace(/[ـ]/g, '');
+    const t = U.digits(raw).replace(/[ـ]/g, '').replace(/(?<![a-z0-9])\d+(?:[./٫]\d+)?\s*(?:لیتر(?:ی)?|lit(?:er|re)s?|l)(?![a-zآ-ی])/gi, ' ');
     const out = new Set();
     const re = /\b[A-Za-z]{2,}[A-Za-z0-9]*[\/\-_.][A-Za-z0-9]*\d+[A-Za-z0-9]*|[A-Za-z]+[A-Za-z0-9]*?[\s\/\-_.]?\d+[A-Za-z0-9]*|(?<![\d.])\d+[\s]?[A-Za-z]+[A-Za-z0-9]*/g; let m;
     while ((m = re.exec(t))) {
@@ -789,7 +789,7 @@ const Match = (() => {
     const found = codes.filter(code => [...candidateCodes].some(candidate => compatible(code, candidate)));
     return { codes, found, missing: codes.filter(code => !found.includes(code)) };
   }
-  const UNITS = [['channel', /channel|ch|کاناله/], ['gb', /گیگابایت|گیگ|gb/], ['tb', /ترابایت|tb/], ['ml', /میلی ?لیتر|ml/], ['l', /لیتر/], ['kg', /کیلوگرم|کیلو|kg/], ['g', /گرم|gr|(?<![a-z])g(?![a-z])/], ['mah', /mah|میلی ?آمپر/], ['w', /وات|(?<![a-z])w(?![a-z])/], ['inch', /اینچ|inch/], ['cm', /سانتی ?متر|cm/], ['mm', /میلی ?متر|mm/]];
+  const UNITS = [['channel', /channel|ch|کاناله/], ['gb', /گیگابایت|گیگ|gb/], ['tb', /ترابایت|tb/], ['ml', /میلی ?لیتر|ml/], ['kg', /کیلوگرم|کیلو|kg/], ['g', /گرم|gr|(?<![a-z])g(?![a-z])/], ['mah', /mah|میلی ?آمپر/], ['w', /وات|(?<![a-z])w(?![a-z])/], ['inch', /اینچ|inch/], ['cm', /سانتی ?متر|cm/], ['mm', /میلی ?متر|mm/]];
   function lengthValues(raw) {
     const text = U.digits(String(raw || '')).replace(/[\u200c\u200e\u200f]/g, ' ');
     const re = /(\d+(?:[.,٫٬]\d+)?)\s*(میلی\s*متر|سانتی\s*متر|millimeters?|millimetres?|centimeters?|centimetres?|meters?|metres?|mm|cm|m|متر)(?![a-z])/gi;
@@ -945,6 +945,9 @@ const Match = (() => {
     }
     const spf = /\bspf\s*(\d+(?:\.\d+)?)/gi; let match;
     while ((match = spf.exec(t))) (out.spf ||= new Set()).add(Number(match[1]));
+    for (const match of U.digits(raw).matchAll(/(?<![a-z0-9])\d+(?:[./٫]\d+)?\s*(?:لیتر(?:ی)?|lit(?:er|re)s?|l)(?![a-zآ-ی])/gi)) {
+      (out.l ||= new Set()).add(Number(match[0].match(/\d+(?:[./٫]\d+)?/)[0].replace(/[/٫]/, '.')));
+    }
     const lengths = lengthValues(raw);
     if (lengths.size) out.length = lengths;
     // Titles often use «64/4 GB» or «حافظه 64 رم 4» for storage and RAM.
@@ -1134,6 +1137,23 @@ const Sources = (() => {
     } catch { return false; }
   }
 
+  function tefalMinutEasyCapacity(title) {
+    const name = U.normalize(title);
+    if (!/(?:^| )(?:تفال|tefal)(?: |$)/.test(name)
+      || !/(?:زودپز|pressure cooker)/.test(name)
+      || !/\bminut easy\b/.test(name)
+      || /دوقلو|برقی|\b(?:electric|twin|set|bundle)\b/.test(name)) return null;
+    const capacities = Match.specs(title).l;
+    return capacities?.size === 1 ? [...capacities][0] : null;
+  }
+
+  function sameTefalMinutEasy(a, b) {
+    const capacity = tefalMinutEasyCapacity(a);
+    if (capacity === null || capacity !== tefalMinutEasyCapacity(b)) return false;
+    const left = Match.modelCodes(a), right = Match.modelCodes(b);
+    return !left.length || !right.length || left.some(code => right.includes(code));
+  }
+
   // ---------- Torob: seller prices (engine 8.7 flow, unchanged endpoints) ----------
   const torob = {
     id: 'torob', label: 'ترب', icon: 'torob', kind: 'offers', implemented: true, hosts: ['api.torob.com'],
@@ -1156,9 +1176,11 @@ const Sources = (() => {
       const shortCodeBrand = codeQuery.length <= 3 && knownBrands.length === 1 ? Match.brandLabel(knownBrands[0]) : '';
       const searchableBrand = [prod.brandEn, ...aliases, prod.brand].find(x => /[a-z]/i.test(String(x || ''))) || shortCodeBrand;
       const brandCodeQuery = searchableBrand && codeQuery ? `${String(searchableBrand).trim()} ${codeQuery}` : '';
+      const liters = Match.specs(prod.title).l;
+      const capacityQuery = liters?.size === 1 && prefix ? `${prefix} ${[...liters][0]} لیتر` : '';
       const candidates = codes.length
         ? [brandCodeQuery, focused, ...(brandCodeQuery ? [] : [codeQuery]), core, shortEnglish]
-        : [core, searchTokens(core).slice(0, 5).join(' '), shortEnglish];
+        : [core, capacityQuery, searchTokens(core).slice(0, 5).join(' '), shortEnglish];
       return [...new Set(candidates.map(x => String(x || '').trim()).filter(Boolean))].slice(0, 4);
     },
     candidateTitle,
@@ -1235,6 +1257,7 @@ const Sources = (() => {
         const aValues = x.specs[unit], bValues = y.specs[unit];
         if (aValues && bValues && ![...aValues].some(value => bValues.has(value))) return false;
       }
+      if (sameTefalMinutEasy(x.title, y.title)) return true;
 
       const shared = overlaps(x.plainTokens, y.plainTokens).length;
       const smaller = Math.min(x.plainTokens.size, y.plainTokens.size);
@@ -1272,6 +1295,11 @@ const Sources = (() => {
       const primary = Match.evaluate(primaryTitle, ct, { strict: true, brandAliases, variantTitle });
       const hardConflicts = ['model-mismatch', 'spec-mismatch', 'spec-unverified', 'brand-mismatch', 'category-mismatch', 'category-unverified', 'package-mismatch', 'package-unverified', 'low-context', 'variant-mismatch'];
       if (primary.flags.some(flag => hardConflicts.includes(flag))) return primary;
+      if (primary.flags.includes('no-model-code') && !primary.ok && sameTefalMinutEasy(primaryTitle, ct)) {
+        const variant = Match.variantCompatibility(variantTitle, ct);
+        const flags = variant.status === 'unknown' ? ['no-model-code', 'variant-unverified'] : ['no-model-code'];
+        return { ok: true, score: 0.74, level: 'medium', flags, reasons: ['برند، سری Minut Easy و ظرفیت یکسان‌اند'] };
+      }
       const alternatives = titles.filter(title => title !== primaryTitle).map(title => Match.evaluate(title, ct, { strict: true, brandAliases, variantTitle }));
       return [primary, ...alternatives].filter(ev => ev.ok).sort((a, b) => b.score - a.score)[0] || primary;
     },
@@ -2671,7 +2699,7 @@ const Exporter = (() => {
     for (const x of (p?.local || [])) rows.push([key, p?.title || '', new Date(x.t).toISOString(), x.p, 'local', x.src || 'local']);
     return rows.map(r => r.map(q).join(',')).join('\n');
   }
-  const jsonAll = extra => JSON.stringify({ app: 'تخفیف‌سنج 15.2.71', exportedAt: new Date().toISOString(), db: Store.get(), ...extra }, null, 2);
+  const jsonAll = extra => JSON.stringify({ app: 'تخفیف‌سنج 15.2.72', exportedAt: new Date().toISOString(), db: Store.get(), ...extra }, null, 2);
   function matchFeedbackJson() {
     const seen = new Set(), samples = (Array.isArray(Store.get().matchFeedback) ? Store.get().matchFeedback : [])
       .filter(item => item && (item.verdict === 'correct' || item.verdict === 'wrong'))
@@ -4111,7 +4139,7 @@ const Main = (() => {
     };
     const run = () => { try { check(); } catch (e) { Log.error('main', e.message); } };
     setTimeout(run, 600); setInterval(run, 1500);
-    Log.info('main', 'تخفیف‌سنج 15.2.71 آماده شد');
+    Log.info('main', 'تخفیف‌سنج 15.2.72 آماده شد');
   }
   return { init };
 })();

@@ -10,7 +10,7 @@ const Match = (() => {
   }
   // Model codes: Latin letters + digits ("YRB/22" -> yrb22, "A07" -> a07, "64GB" -> 64gb).
   function modelCodes(raw) {
-    const t = U.digits(raw).replace(/[ـ]/g, '');
+    const t = U.digits(raw).replace(/[ـ]/g, '').replace(/(?<![a-z0-9])\d+(?:[./٫]\d+)?\s*(?:لیتر(?:ی)?|lit(?:er|re)s?|l)(?![a-zآ-ی])/gi, ' ');
     const out = new Set();
     const re = /\b[A-Za-z]{2,}[A-Za-z0-9]*[\/\-_.][A-Za-z0-9]*\d+[A-Za-z0-9]*|[A-Za-z]+[A-Za-z0-9]*?[\s\/\-_.]?\d+[A-Za-z0-9]*|(?<![\d.])\d+[\s]?[A-Za-z]+[A-Za-z0-9]*/g; let m;
     while ((m = re.exec(t))) {
@@ -29,7 +29,7 @@ const Match = (() => {
     const found = codes.filter(code => [...candidateCodes].some(candidate => compatible(code, candidate)));
     return { codes, found, missing: codes.filter(code => !found.includes(code)) };
   }
-  const UNITS = [['channel', /channel|ch|کاناله/], ['gb', /گیگابایت|گیگ|gb/], ['tb', /ترابایت|tb/], ['ml', /میلی ?لیتر|ml/], ['l', /لیتر/], ['kg', /کیلوگرم|کیلو|kg/], ['g', /گرم|gr|(?<![a-z])g(?![a-z])/], ['mah', /mah|میلی ?آمپر/], ['w', /وات|(?<![a-z])w(?![a-z])/], ['inch', /اینچ|inch/], ['cm', /سانتی ?متر|cm/], ['mm', /میلی ?متر|mm/]];
+  const UNITS = [['channel', /channel|ch|کاناله/], ['gb', /گیگابایت|گیگ|gb/], ['tb', /ترابایت|tb/], ['ml', /میلی ?لیتر|ml/], ['kg', /کیلوگرم|کیلو|kg/], ['g', /گرم|gr|(?<![a-z])g(?![a-z])/], ['mah', /mah|میلی ?آمپر/], ['w', /وات|(?<![a-z])w(?![a-z])/], ['inch', /اینچ|inch/], ['cm', /سانتی ?متر|cm/], ['mm', /میلی ?متر|mm/]];
   function lengthValues(raw) {
     const text = U.digits(String(raw || '')).replace(/[\u200c\u200e\u200f]/g, ' ');
     const re = /(\d+(?:[.,٫٬]\d+)?)\s*(میلی\s*متر|سانتی\s*متر|millimeters?|millimetres?|centimeters?|centimetres?|meters?|metres?|mm|cm|m|متر)(?![a-z])/gi;
@@ -185,6 +185,9 @@ const Match = (() => {
     }
     const spf = /\bspf\s*(\d+(?:\.\d+)?)/gi; let match;
     while ((match = spf.exec(t))) (out.spf ||= new Set()).add(Number(match[1]));
+    for (const match of U.digits(raw).matchAll(/(?<![a-z0-9])\d+(?:[./٫]\d+)?\s*(?:لیتر(?:ی)?|lit(?:er|re)s?|l)(?![a-zآ-ی])/gi)) {
+      (out.l ||= new Set()).add(Number(match[0].match(/\d+(?:[./٫]\d+)?/)[0].replace(/[/٫]/, '.')));
+    }
     const lengths = lengthValues(raw);
     if (lengths.size) out.length = lengths;
     // Titles often use «64/4 GB» or «حافظه 64 رم 4» for storage and RAM.

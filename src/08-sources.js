@@ -41,6 +41,23 @@ const Sources = (() => {
     } catch { return false; }
   }
 
+  function tefalMinutEasyCapacity(title) {
+    const name = U.normalize(title);
+    if (!/(?:^| )(?:تفال|tefal)(?: |$)/.test(name)
+      || !/(?:زودپز|pressure cooker)/.test(name)
+      || !/\bminut easy\b/.test(name)
+      || /دوقلو|برقی|\b(?:electric|twin|set|bundle)\b/.test(name)) return null;
+    const capacities = Match.specs(title).l;
+    return capacities?.size === 1 ? [...capacities][0] : null;
+  }
+
+  function sameTefalMinutEasy(a, b) {
+    const capacity = tefalMinutEasyCapacity(a);
+    if (capacity === null || capacity !== tefalMinutEasyCapacity(b)) return false;
+    const left = Match.modelCodes(a), right = Match.modelCodes(b);
+    return !left.length || !right.length || left.some(code => right.includes(code));
+  }
+
   // ---------- Torob: seller prices (engine 8.7 flow, unchanged endpoints) ----------
   const torob = {
     id: 'torob', label: 'ترب', icon: 'torob', kind: 'offers', implemented: true, hosts: ['api.torob.com'],
@@ -63,9 +80,11 @@ const Sources = (() => {
       const shortCodeBrand = codeQuery.length <= 3 && knownBrands.length === 1 ? Match.brandLabel(knownBrands[0]) : '';
       const searchableBrand = [prod.brandEn, ...aliases, prod.brand].find(x => /[a-z]/i.test(String(x || ''))) || shortCodeBrand;
       const brandCodeQuery = searchableBrand && codeQuery ? `${String(searchableBrand).trim()} ${codeQuery}` : '';
+      const liters = Match.specs(prod.title).l;
+      const capacityQuery = liters?.size === 1 && prefix ? `${prefix} ${[...liters][0]} لیتر` : '';
       const candidates = codes.length
         ? [brandCodeQuery, focused, ...(brandCodeQuery ? [] : [codeQuery]), core, shortEnglish]
-        : [core, searchTokens(core).slice(0, 5).join(' '), shortEnglish];
+        : [core, capacityQuery, searchTokens(core).slice(0, 5).join(' '), shortEnglish];
       return [...new Set(candidates.map(x => String(x || '').trim()).filter(Boolean))].slice(0, 4);
     },
     candidateTitle,
@@ -142,6 +161,7 @@ const Sources = (() => {
         const aValues = x.specs[unit], bValues = y.specs[unit];
         if (aValues && bValues && ![...aValues].some(value => bValues.has(value))) return false;
       }
+      if (sameTefalMinutEasy(x.title, y.title)) return true;
 
       const shared = overlaps(x.plainTokens, y.plainTokens).length;
       const smaller = Math.min(x.plainTokens.size, y.plainTokens.size);
@@ -179,6 +199,11 @@ const Sources = (() => {
       const primary = Match.evaluate(primaryTitle, ct, { strict: true, brandAliases, variantTitle });
       const hardConflicts = ['model-mismatch', 'spec-mismatch', 'spec-unverified', 'brand-mismatch', 'category-mismatch', 'category-unverified', 'package-mismatch', 'package-unverified', 'low-context', 'variant-mismatch'];
       if (primary.flags.some(flag => hardConflicts.includes(flag))) return primary;
+      if (primary.flags.includes('no-model-code') && !primary.ok && sameTefalMinutEasy(primaryTitle, ct)) {
+        const variant = Match.variantCompatibility(variantTitle, ct);
+        const flags = variant.status === 'unknown' ? ['no-model-code', 'variant-unverified'] : ['no-model-code'];
+        return { ok: true, score: 0.74, level: 'medium', flags, reasons: ['برند، سری Minut Easy و ظرفیت یکسان‌اند'] };
+      }
       const alternatives = titles.filter(title => title !== primaryTitle).map(title => Match.evaluate(title, ct, { strict: true, brandAliases, variantTitle }));
       return [primary, ...alternatives].filter(ev => ev.ok).sort((a, b) => b.score - a.score)[0] || primary;
     },

@@ -206,6 +206,29 @@ test('match: cable lengths normalize across units and reject conflicting or mixe
   assert.ok(api.Match.specCompatibility(source, 'کابل تبدیل USB-C به USB-C انکر مدل A8753').missing.includes('length'));
 });
 
+test('pressure cooker capacity remains a specification and appears in Torob search', () => {
+  const { api } = makeEnv();
+  const title = 'زودپز تفال مدل Clipso Minut Easy گنجایش 6 لیتر';
+  const english = 'Tefal Clipso Minut Easy Pressure Cooker 6 L';
+  assert.deepEqual(Array.from(api.Match.modelCodes(english)), []);
+  assert.deepEqual(Array.from(api.Match.specs(english).l), [6]);
+  assert.deepEqual(Array.from(api.Match.specs('زودپز تفال ۷/۵ لیتری').l), [7.5]);
+  assert.ok(api.Match.specCompatibility(title, 'Tefal Clipso Minut Easy Pressure Cooker 7.5L').conflicts.includes('l'));
+  const queries = api.Sources.torob.queries({ title, altTitles: [english] });
+  assert.ok(queries.some(query => /6 لیتر$/.test(query)));
+  assert.ok(queries.every(query => !query.includes('cooker6')));
+  const row = { name1: 'زودپز تفال مدل P4620768 _ Minut Easy ظرفیت 6 لیتر', name2: 'Tefal P4620768 Minut Easy Pressure Cooker 6L' };
+  const verdict = api.Sources.torob.evalCand({ title, altTitles: [english] }, row);
+  assert.ok(verdict.ok && verdict.level !== 'low', JSON.stringify(verdict));
+  assert.ok(api.Sources.torob.sameCandidateProduct({ name1: title }, row));
+  const larger = { name1: 'زودپز تفال مدل P4624866 _ Minut Easy ظرفیت ۷٫۵ لیتر' };
+  const differentSeries = { name1: 'زودپز تفال مدل P4620733 _ Minut Perfect ظرفیت ۶ لیتر' };
+  for (const wrong of [larger, differentSeries]) {
+    assert.equal(api.Sources.torob.evalCand({ title }, wrong).ok, false);
+    assert.equal(api.Sources.torob.sameCandidateProduct(row, wrong), false);
+  }
+});
+
 test('match feedback: wrong offer hides only for that product variant and can be restored', () => {
   const { api } = makeEnv(); api.Store.load();
   const offer = api.Model.offer({ sourceId: 'basalam', productId: '51697120', seller: 'mi home',
