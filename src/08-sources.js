@@ -649,6 +649,7 @@ const Sources = (() => {
       .filter(match => match.value > 0);
   }
   function parseEmallsSearchPage(html) {
+    if (typeof readEmallsCards === 'function') return readNativeEmallsPage(html);
     if (typeof DOMParser !== 'function') throw new Error('DOMParser برای خواندن نتایج ایمالز در دسترس نیست');
     const doc = new DOMParser().parseFromString(String(html || ''), 'text/html');
     const root = doc.getElementById('mainlist');
@@ -672,6 +673,23 @@ const Sources = (() => {
       if (seen.has(identity)) continue;
       seen.add(identity);
       rows.push({ title: name, price: prices[0].value, buyTitle: seller, buyLink });
+    }
+    return { rows, productCount: cards.length };
+  }
+  function readNativeEmallsPage(html) {
+    const cards = JSON.parse(readEmallsCards(String(html || '')));
+    if (!cards) throw new Error('ساختار صفحهٔ جست‌وجوی عمومی ایمالز شناخته نشد');
+    const seen = new Set(), rows = [];
+    for (const card of cards) {
+      const title = emallsText({ textContent: card.name });
+      const prices = emallsPrices(card.price);
+      const buyTitle = emallsText({ textContent: card.seller }).replace(/^خرید\s*از\s*/u, '').trim();
+      const buyLink = reverseEmallsLink(card.link);
+      if (!title || prices.length !== 1 || !buyTitle || !buyLink) continue;
+      const key = U.normalize(title) + '|' + U.normalize(buyTitle) + '|' + prices[0].value;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      rows.push({ title, price: prices[0].value, buyTitle, buyLink });
     }
     return { rows, productCount: cards.length };
   }
@@ -755,7 +773,7 @@ const Sources = (() => {
         apiError = emallsErrorText(error);
         Log.warn('emalls', `جست‌وجوی مستقیم ناموفق بود: ${apiError}؛ بررسی صفحهٔ عمومی`);
       }
-      if (typeof DOMParser !== 'function') {
+      if (typeof DOMParser !== 'function' && typeof readEmallsCards !== 'function') {
         if (apiError) throw new Error(apiError);
         return { rows: [], productCount: 0 };
       }
@@ -763,7 +781,7 @@ const Sources = (() => {
         const url = 'https://emalls.ir/' + encodeURIComponent('لیست-قیمت~skey~') + encodeURIComponent(q);
         const html = await Net.request(url, { accept: 'text/html,application/xhtml+xml', referer: EMALLS_REF, timeout: 12000, anonymous: true });
         const result = parseEmallsSearchPage(html);
-        if (result.rows.length || !apiError) return result;
+        if (result.productCount > 0 || !apiError) return result;
         throw new Error('صفحهٔ عمومی هم پیشنهاد قابل‌استفاده نداشت');
       } catch (error) {
         const pageError = emallsErrorText(error);

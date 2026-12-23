@@ -448,7 +448,7 @@ svg text{font-family:inherit}
   }
 
   function tabCompare() {
-    const p = S.product || {}, srcs = S.sources; let h = '';
+    const p = S.product || {}, srcs = S.sources; let h = p.unavailable ? '<div class="card">این کالا در صفحهٔ مبدأ ناموجود است.</div>' : '';
     const filterIdentity = S.freeSearch ? `search:${S.searchQuery}` : `product:${S.key}`;
     if (sourceFilterIdentity !== filterIdentity) { sourceFilterIdentity = filterIdentity; sourceFilter = null; }
     h += `<div class="compare-actions"><button class="btn primary-action" data-act="compare" ${S.running ? 'disabled' : ''}>${icon('search')}<span>${S.running ? 'در حال جست‌وجو…' : 'مقایسهٔ قیمت‌ها'}</span></button><button class="btn sec icon-btn icon-only" data-act="reread" title="بازخوانی محصول" aria-label="بازخوانی محصول">${icon('refresh')}</button><button class="btn sec icon-btn icon-only" data-act="manual" title="ثبت قیمت دستی" aria-label="ثبت قیمت دستی">${icon('wallet')}</button></div>`;

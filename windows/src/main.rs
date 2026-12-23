@@ -1,4 +1,7 @@
 #![windows_subsystem = "windows"]
+mod collections;
+mod native;
+mod native_engine;
 mod tray;
 use axum::{
     extract::State,
@@ -9,7 +12,6 @@ use axum::{
 };
 use serde_json::{json, Value};
 use std::{
-    process::Command,
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -22,17 +24,11 @@ struct App {
     key: String,
 }
 fn open() {
-    for root in ["ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"] {
-        if let Ok(dir) = std::env::var(root) {
-            let path = std::path::PathBuf::from(dir).join(r"Microsoft\Edge\Application\msedge.exe");
-            if path.exists()
-                && Command::new(path)
-                    .arg(format!("--app={ORIGIN}/"))
-                    .spawn()
-                    .is_ok()
-            {
-                return;
-            }
+    unsafe {
+        use windows_sys::{core::w, Win32::UI::WindowsAndMessaging::*};
+        let window = FindWindowW(w!("TakhfifsanjTray"), std::ptr::null());
+        if !window.is_null() {
+            PostMessageW(window, native::SHOW, 0, 0);
         }
     }
 }
@@ -77,7 +73,10 @@ async fn product(State(app): State<App>, h: HeaderMap, Json(mut p): Json<Value>)
         return StatusCode::FORBIDDEN;
     }
     let mut last = app.product.lock().unwrap();
-    if last["url"] == p["url"] && last["title"] == p["title"] {
+    if ["url", "title", "price", "unavailable", "variantId", "image"]
+        .iter()
+        .all(|key| last[*key] == p[*key])
+    {
         return StatusCode::OK;
     }
     p["seq"] = json!(last["seq"].as_u64().unwrap_or_default() + 1);
@@ -148,12 +147,20 @@ async fn api(
     {
         return Err(StatusCode::FORBIDDEN);
     }
+    let emalls_search = host == "emalls.ir" && url.path() == "/swservice/site_search";
     let mut request = if v["method"] == "POST"
-        && matches!(host, "apix.snappshop.ir" | "qcommercegw.tapsi.shop")
+        && (emalls_search || matches!(host, "apix.snappshop.ir" | "qcommercegw.tapsi.shop"))
     {
         app.client
             .post(url)
-            .header("Content-Type", "application/json")
+            .header(
+                "Content-Type",
+                if emalls_search {
+                    "application/x-www-form-urlencoded; charset=UTF-8"
+                } else {
+                    "application/json"
+                },
+            )
             .body(v["body"].as_str().unwrap_or("").to_owned())
     } else {
         app.client.get(url)
@@ -172,9 +179,13 @@ async fn api(
         }
     }
     request = request.header("Accept-Language", "fa-IR,fa;q=0.9,en;q=0.8");
+    if let Some(accept) = v["accept"].as_str() {
+        request = request.header("Accept", accept);
+    }
     if let Some(headers) = v["headers"].as_object() {
         for (k, val) in headers {
             if [
+                "x-requested-with",
                 "x-web-client",
                 "x-web-client-id",
                 "authorization",
@@ -200,9 +211,8 @@ async fn main() {
         open();
         return;
     };
-    std::thread::spawn(tray::run);
     let client = reqwest::Client::builder()
-        .user_agent("Takhfifsanj-Windows/15.2.78")
+        .user_agent("Takhfifsanj-Windows/15.2.79")
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(20))
         .build()
@@ -220,14 +230,14 @@ async fn main() {
         product: Arc::new(Mutex::new(Value::Null)),
         key,
     };
+    native::init(app.clone(), tokio::runtime::Handle::current());
+    let show = !std::env::args().any(|a| a == "--background");
+    std::thread::spawn(move || tray::run(show));
     let server = Router::new()
         .route("/", get(home))
         .route("/api", post(api))
         .route("/product", post(product))
         .with_state(app);
-    if !std::env::args().any(|a| a == "--background") {
-        open()
-    }
     axum::serve(listener, server).await.unwrap();
 }
 

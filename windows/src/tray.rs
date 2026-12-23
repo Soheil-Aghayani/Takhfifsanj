@@ -39,14 +39,18 @@ unsafe extern "system" fn events(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
         }
         return 0;
     }
+    if let Some(result) = super::native::event(hwnd, msg, wp) {
+        return result;
+    }
     DefWindowProcW(hwnd, msg, wp, lp)
 }
-pub fn run() {
+pub fn run(show: bool) {
     unsafe {
         let instance = GetModuleHandleW(null());
         let class = WNDCLASSW {
             lpfnWndProc: Some(events),
             hInstance: instance,
+            hbrBackground: (windows_sys::Win32::Graphics::Gdi::COLOR_WINDOW + 1) as _,
             lpszClassName: w!("TakhfifsanjTray"),
             ..Default::default()
         };
@@ -57,11 +61,11 @@ pub fn run() {
             0,
             class.lpszClassName,
             w!("تخفیف‌سنج"),
-            0,
-            0,
-            0,
-            0,
-            0,
+            WS_OVERLAPPEDWINDOW,
+            CW_USEDEFAULT,
+            CW_USEDEFAULT,
+            850,
+            625,
             null_mut(),
             null_mut(),
             instance,
@@ -90,6 +94,10 @@ pub fn run() {
             *dest = ch
         }
         Shell_NotifyIconW(NIM_ADD, &tray);
+        SendMessageW(window, WM_SETICON, ICON_SMALL as usize, tray.hIcon as isize);
+        if show {
+            super::open();
+        }
         let restart = RegisterWindowMessageW(w!("TaskbarCreated"));
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {

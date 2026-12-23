@@ -64,3 +64,12 @@ test('supermarket product title is read from the detail view without an h1', () 
   assert.match(api.Extract.product(w.document).title, /چای ارل گری احمد.*250 گرم/);
   w.close();
 });
+
+test('unavailable YRB/22 heading preserves identity and suppresses stale price', () => {
+  const { api, w } = makeEnv('<h1><span>ناموجود</span>هدفون بلوتوثی موزیک آپولو مدل YRB/22</h1><meta property="product:price:amount" content="2530000">');
+  const product = api.Extract.product(w.document);
+  assert.equal(product.title, 'هدفون بلوتوثی موزیک آپولو مدل YRB/22');
+  assert.equal(product.price, null);
+  assert.equal(api.Model.product(product).unavailable, true);
+  w.close();
+});

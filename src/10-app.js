@@ -53,6 +53,7 @@ const App = (() => {
     product.seller = variant.seller || product.seller;
     product.warranty = variant.warranty || product.warranty;
     if (!product.oldPrice && variant.rrp) product.oldPrice = variant.rrp;
+    if (product.unavailable) return;
     if (!product.price) { product.price = variant.price; product.priceSource = 'API دیجی‌کالا (واریانت دقیق)'; }
     else if (variant.price && Math.abs(product.price - variant.price) / variant.price > 0.02) {
       Log.warn('price', `اختلاف قیمت صفحه (${product.price}) و API (${variant.price})`);
@@ -155,7 +156,7 @@ const App = (() => {
     const variantChanged = sameProduct && previousComparisonKey !== nextComparisonKey;
     const hadComparison = !state.freeSearch && (state.offers.length > 0 || Object.keys(state.sources).length > 0);
     // A manually entered price belongs to the old color; do not carry it to another variant.
-    if (!p.price && sameProduct && !variantChanged && prev.priceSource === 'دستی') { p.price = prev.price; p.priceSource = 'دستی'; }
+    if (!p.unavailable && !p.price && sameProduct && !variantChanged && prev.priceSource === 'دستی') { p.price = prev.price; p.priceSource = 'دستی'; }
     if (state.key && state.key !== p.key) {
       state.compareGeneration++; state.compareAfterVariantChange = false;
       state.running = false; activeCompareGeneration = 0;
@@ -209,7 +210,8 @@ const App = (() => {
         if (current.price && current.title && TRUSTED_PAGE_PRICE.test(current.priceSource || '')) Store.recordLocal(rec, current.price, 'page:' + current.priceSource, Date.now(), current.variantId);
         Store.save();
       } else if (d && !current.price && d.variants.length && !current.color) {
-        current.price = d.variants[0].price; current.priceSource = 'API دیجی‌کالا (ارزان‌ترین واریانت؛ واریانت دقیق نامشخص)';
+        if (!current.unavailable) current.price = d.variants[0].price;
+        if (!current.unavailable) current.priceSource = 'API دیجی‌کالا (ارزان‌ترین واریانت؛ واریانت دقیق نامشخص)';
       }
       emit();
     } catch (e) { Log.warn('dk-product', e.message); }

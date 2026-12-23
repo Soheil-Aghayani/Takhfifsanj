@@ -53,10 +53,10 @@ Ext.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg.type === 'desktop:product' && sender.tab?.active && sender.frameId === 0) {
     const url = normalizedProductLink(sender.url);
     if (!url || !msg.product?.title) return;
-    const { title, price, color, id, variantId, image } = msg.product;
+    const { title, price, unavailable, color, id, variantId, image } = msg.product;
     Ext.storage.get('ghafel:torob-cooldown').then(store => fetch('http://127.0.0.1:39176/product', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ title, price, color, id, variantId, image, cooldown: store['ghafel:torob-cooldown'], url: url.href, host: url.hostname }),
+      body: JSON.stringify({ title, price, unavailable, color, id, variantId, image, cooldown: store['ghafel:torob-cooldown'], url: url.href, host: url.hostname }),
       credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(2000)
     })).then(r => sendResponse({status:r.status})).catch(() => sendResponse({status:0}));
     return true;

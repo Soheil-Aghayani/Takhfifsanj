@@ -27,6 +27,7 @@ const Model = (() => {
       price: o.price ?? null,         // Current price (toman)
       currency: 'IRT',                // Currency: always toman internally
       priceSource: o.priceSource || '',
+      unavailable: o.unavailable === true,
       priceTs: o.priceTs || now(),
       oldPrice: o.oldPrice ?? null,   // struck-through / pre-discount price shown by the store
       variantId: o.variantId || '', variantTitle: o.variantTitle || o.color || '',

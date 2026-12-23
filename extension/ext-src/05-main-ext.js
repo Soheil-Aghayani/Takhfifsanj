@@ -52,9 +52,19 @@ const Main = (() => {
         if (Ext.runtime.id && location.protocol === 'https:') {
           setTimeout(() => {
             if (document.hidden || location.href !== href || !Extract.looksLikeProductPage()) return;
-            const { title, price, color, id, variantId } = Extract.product(document);
-            const image = document.querySelector('meta[property="og:image"]')?.content || '';
-            if (title) Ext.runtime.sendMessage({ type: 'desktop:product', product: { title, price, color, id, variantId, image } }).catch(() => {});
+            const { title, price, unavailable, color, id, variantId } = Extract.product(document);
+            const imageCandidates = [document.querySelector('meta[property="og:image"]')?.content];
+            const titleKey = U.compact(title);
+            for (const img of document.querySelectorAll('main img[alt]')) {
+              if (titleKey && U.compact(img.alt).includes(titleKey)) imageCandidates.push(img.currentSrc, img.src);
+            }
+            const image = imageCandidates.find(raw => {
+              try {
+                const url = new URL(raw, location.href);
+                return !!raw && url.protocol === 'https:' && /\.(?:digikala\.com|dkstatics\.com|torob\.com)$/i.test(url.hostname);
+              } catch { return false; }
+            }) || '';
+            if (title) Ext.runtime.sendMessage({ type: 'desktop:product', product: { title, price, unavailable, color, id, variantId, image } }).catch(() => {});
           }, 2200);
         }
         const sameProductRoute = !!productId(previousHref) && productId(previousHref) === productId(href);
@@ -63,7 +73,7 @@ const Main = (() => {
     };
     const run = () => { try { check(); } catch (e) { Log.error('main', e.message); } };
     setTimeout(run, 600); setInterval(run, 1500);
-    Log.info('main', 'GHAFEL PRO 15.2.78 (Extension) آماده شد' + (CreditGuard.isOk() ? '' : ' — هشدار: اعتبار سازنده تغییر کرده است'));
+    Log.info('main', 'GHAFEL PRO 15.2.79 (Extension) آماده شد' + (CreditGuard.isOk() ? '' : ' — هشدار: اعتبار سازنده تغییر کرده است'));
   };
   return { init };
 })();

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         تخفیف‌سنج
 // @namespace    ghafel-com-pro
-// @version      15.2.78
+// @version      15.2.79
 // @description  مقایسهٔ قیمت فروشندگان، تاریخچهٔ قیمت دیجی‌کالا، بازرس تخفیف، واچ‌لیست و هشدار قیمت
 // @author       GHAFEL_com (Original Creator)
 // @contributor  RealMahdi_a (Upgrade & Development)
@@ -24,7 +24,7 @@
 // @noframes
 // @run-at       document-idle
 // ==/UserScript==
-/* تخفیف‌سنج 15.2.78 — Original Creator: GHAFEL_com (https://t.me/GHAFEL_com) · Upgrade & Development: RealMahdi_a (https://t.me/RealMahdi_a) · Website: https://aqilistudio.ir/
+/* تخفیف‌سنج 15.2.79 — Original Creator: GHAFEL_com (https://t.me/GHAFEL_com) · Upgrade & Development: RealMahdi_a (https://t.me/RealMahdi_a) · Website: https://aqilistudio.ir/
    Built from readable modules in /src. The 8.7 engine logic is preserved in src/06-extract.js (extraction),
    src/07-match.js (baseline rule) and src/08-sources.js (Torob flow). */
 (function () {
@@ -354,6 +354,7 @@ const Model = (() => {
       price: o.price ?? null,         // Current price (toman)
       currency: 'IRT',                // Currency: always toman internally
       priceSource: o.priceSource || '',
+      unavailable: o.unavailable === true,
       priceTs: o.priceTs || now(),
       oldPrice: o.oldPrice ?? null,   // struck-through / pre-discount price shown by the store
       variantId: o.variantId || '', variantTitle: o.variantTitle || o.color || '',
@@ -484,8 +485,9 @@ const Extract = (() => {
   const NAME_JUNK = [/^\s*خرید\s+و\s+قیمت\s+/, /^\s*قیمت\s*و\s*خرید\s+/, /^\s*خرید\s+/, /\s*(با|در)\s*قیمت\s*(روز|مناسب|ارزان|عمده)?.*$/, /\s*خرید\s*(آنلاین|اینترنتی|قسطی|اقساطی).*$/, /\s*(ارسال\s*رایگان|تخفیف|گارانتی|اصل|اورجینال).*$/];
   const isTorobHost = () => location.hostname.toLowerCase().replace(/^www\./, '') === 'torob.com';
   const isTorobProductPath = () => /^\/p\/[^/]+(?:\/|$)/i.test(location.pathname);
+  const unavailablePrefix = /^نام[\s‌]*وجود[\s‌:：|–—-]*/u;
   function cleanTitle(raw) {
-    const parts = String(raw || '').split(/\s*[|—–]\s*|\s+-\s+/).map(s => s.trim()).filter(Boolean);
+    const parts = String(raw || '').trim().replace(unavailablePrefix, '').split(/\s*[|—–]\s*|\s+-\s+/).map(s => s.trim()).filter(Boolean);
     let t = parts.filter((p, i) => i === 0 || (!isStoreName(p) && hasUnit(p))).join(' - ').replace(/\d[\d٬,،\s]*\s*(تومان|تومن|ت)\b.*$/u, '').replace(/\s+/g, ' ').trim();
     for (const r of NAME_JUNK) t = t.replace(r, '').trim();
     return t.slice(0, 120);
@@ -764,7 +766,10 @@ const Extract = (() => {
     if (!price) { const v = unstruckPrice(); if (v) { price = v; src = 'قیمت بدون خط‌خوردگی'; } }
     if (!price) { const v = nearBuyButton(); if (v) { price = v; src = 'نزدیک دکمهٔ خرید'; } }
     const dk = digikalaIds();
-    const out = { title: name, price, priceSource: src, oldPrice: price ? claimedOldPrice(price) : null, nameCandidates: cands, color: selectedColor(),
+    const stock = [].concat(ld.offers || []).map(offer => String(offer?.availability || ''));
+    const unavailable = !!dk && (unavailablePrefix.test(h1) || (stock.length > 0 && stock.every(value => /(?:OutOfStock|SoldOut|Discontinued)$/i.test(value))));
+    if (unavailable) { price = null; src = ''; }
+    const out = { title: name, unavailable, price, priceSource: src, oldPrice: price ? claimedOldPrice(price) : null, nameCandidates: cands, color: selectedColor(),
       host: location.hostname.replace(/^www\./, ''), url: location.href, id: dk ? dk.pid : '', variantId: dk ? dk.variantId : '' };
     Log.info('extract', `name="${name}" price=${price || '—'} src=${src || '—'} old=${out.oldPrice || '—'}`);
     return out;
@@ -1843,6 +1848,7 @@ const Sources = (() => {
       .filter(match => match.value > 0);
   }
   function parseEmallsSearchPage(html) {
+    if (typeof readEmallsCards === 'function') return readNativeEmallsPage(html);
     if (typeof DOMParser !== 'function') throw new Error('DOMParser برای خواندن نتایج ایمالز در دسترس نیست');
     const doc = new DOMParser().parseFromString(String(html || ''), 'text/html');
     const root = doc.getElementById('mainlist');
@@ -1866,6 +1872,23 @@ const Sources = (() => {
       if (seen.has(identity)) continue;
       seen.add(identity);
       rows.push({ title: name, price: prices[0].value, buyTitle: seller, buyLink });
+    }
+    return { rows, productCount: cards.length };
+  }
+  function readNativeEmallsPage(html) {
+    const cards = JSON.parse(readEmallsCards(String(html || '')));
+    if (!cards) throw new Error('ساختار صفحهٔ جست‌وجوی عمومی ایمالز شناخته نشد');
+    const seen = new Set(), rows = [];
+    for (const card of cards) {
+      const title = emallsText({ textContent: card.name });
+      const prices = emallsPrices(card.price);
+      const buyTitle = emallsText({ textContent: card.seller }).replace(/^خرید\s*از\s*/u, '').trim();
+      const buyLink = reverseEmallsLink(card.link);
+      if (!title || prices.length !== 1 || !buyTitle || !buyLink) continue;
+      const key = U.normalize(title) + '|' + U.normalize(buyTitle) + '|' + prices[0].value;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      rows.push({ title, price: prices[0].value, buyTitle, buyLink });
     }
     return { rows, productCount: cards.length };
   }
@@ -1949,7 +1972,7 @@ const Sources = (() => {
         apiError = emallsErrorText(error);
         Log.warn('emalls', `جست‌وجوی مستقیم ناموفق بود: ${apiError}؛ بررسی صفحهٔ عمومی`);
       }
-      if (typeof DOMParser !== 'function') {
+      if (typeof DOMParser !== 'function' && typeof readEmallsCards !== 'function') {
         if (apiError) throw new Error(apiError);
         return { rows: [], productCount: 0 };
       }
@@ -1957,7 +1980,7 @@ const Sources = (() => {
         const url = 'https://emalls.ir/' + encodeURIComponent('لیست-قیمت~skey~') + encodeURIComponent(q);
         const html = await Net.request(url, { accept: 'text/html,application/xhtml+xml', referer: EMALLS_REF, timeout: 12000, anonymous: true });
         const result = parseEmallsSearchPage(html);
-        if (result.rows.length || !apiError) return result;
+        if (result.productCount > 0 || !apiError) return result;
         throw new Error('صفحهٔ عمومی هم پیشنهاد قابل‌استفاده نداشت');
       } catch (error) {
         const pageError = emallsErrorText(error);
@@ -2451,6 +2474,7 @@ const App = (() => {
     product.seller = variant.seller || product.seller;
     product.warranty = variant.warranty || product.warranty;
     if (!product.oldPrice && variant.rrp) product.oldPrice = variant.rrp;
+    if (product.unavailable) return;
     if (!product.price) { product.price = variant.price; product.priceSource = 'API دیجی‌کالا (واریانت دقیق)'; }
     else if (variant.price && Math.abs(product.price - variant.price) / variant.price > 0.02) {
       Log.warn('price', `اختلاف قیمت صفحه (${product.price}) و API (${variant.price})`);
@@ -2553,7 +2577,7 @@ const App = (() => {
     const variantChanged = sameProduct && previousComparisonKey !== nextComparisonKey;
     const hadComparison = !state.freeSearch && (state.offers.length > 0 || Object.keys(state.sources).length > 0);
     // A manually entered price belongs to the old color; do not carry it to another variant.
-    if (!p.price && sameProduct && !variantChanged && prev.priceSource === 'دستی') { p.price = prev.price; p.priceSource = 'دستی'; }
+    if (!p.unavailable && !p.price && sameProduct && !variantChanged && prev.priceSource === 'دستی') { p.price = prev.price; p.priceSource = 'دستی'; }
     if (state.key && state.key !== p.key) {
       state.compareGeneration++; state.compareAfterVariantChange = false;
       state.running = false; activeCompareGeneration = 0;
@@ -2607,7 +2631,8 @@ const App = (() => {
         if (current.price && current.title && TRUSTED_PAGE_PRICE.test(current.priceSource || '')) Store.recordLocal(rec, current.price, 'page:' + current.priceSource, Date.now(), current.variantId);
         Store.save();
       } else if (d && !current.price && d.variants.length && !current.color) {
-        current.price = d.variants[0].price; current.priceSource = 'API دیجی‌کالا (ارزان‌ترین واریانت؛ واریانت دقیق نامشخص)';
+        if (!current.unavailable) current.price = d.variants[0].price;
+        if (!current.unavailable) current.priceSource = 'API دیجی‌کالا (ارزان‌ترین واریانت؛ واریانت دقیق نامشخص)';
       }
       emit();
     } catch (e) { Log.warn('dk-product', e.message); }
@@ -2905,7 +2930,7 @@ const Exporter = (() => {
     for (const x of (p?.local || [])) rows.push([key, p?.title || '', new Date(x.t).toISOString(), x.p, 'local', x.src || 'local']);
     return rows.map(r => r.map(q).join(',')).join('\n');
   }
-  const jsonAll = extra => JSON.stringify({ app: 'تخفیف‌سنج 15.2.78', exportedAt: new Date().toISOString(), db: Store.get(), ...extra }, null, 2);
+  const jsonAll = extra => JSON.stringify({ app: 'تخفیف‌سنج 15.2.79', exportedAt: new Date().toISOString(), db: Store.get(), ...extra }, null, 2);
   function matchFeedbackJson() {
     const seen = new Set(), samples = (Array.isArray(Store.get().matchFeedback) ? Store.get().matchFeedback : [])
       .filter(item => item && (item.verdict === 'correct' || item.verdict === 'wrong'))
@@ -3475,7 +3500,7 @@ svg text{font-family:inherit}
   }
 
   function tabCompare() {
-    const p = S.product || {}, srcs = S.sources; let h = '';
+    const p = S.product || {}, srcs = S.sources; let h = p.unavailable ? '<div class="card">این کالا در صفحهٔ مبدأ ناموجود است.</div>' : '';
     const filterIdentity = S.freeSearch ? `search:${S.searchQuery}` : `product:${S.key}`;
     if (sourceFilterIdentity !== filterIdentity) { sourceFilterIdentity = filterIdentity; sourceFilter = null; }
     h += `<div class="compare-actions"><button class="btn primary-action" data-act="compare" ${S.running ? 'disabled' : ''}>${icon('search')}<span>${S.running ? 'در حال جست‌وجو…' : 'مقایسهٔ قیمت‌ها'}</span></button><button class="btn sec icon-btn icon-only" data-act="reread" title="بازخوانی محصول" aria-label="بازخوانی محصول">${icon('refresh')}</button><button class="btn sec icon-btn icon-only" data-act="manual" title="ثبت قیمت دستی" aria-label="ثبت قیمت دستی">${icon('wallet')}</button></div>`;
@@ -4360,7 +4385,7 @@ const Main = (() => {
     };
     const run = () => { try { check(); } catch (e) { Log.error('main', e.message); } };
     setTimeout(run, 600); setInterval(run, 1500);
-    Log.info('main', 'تخفیف‌سنج 15.2.78 آماده شد');
+    Log.info('main', 'تخفیف‌سنج 15.2.79 آماده شد');
   }
   return { init };
 })();

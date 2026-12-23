@@ -20,8 +20,9 @@ const Extract = (() => {
   const NAME_JUNK = [/^\s*خرید\s+و\s+قیمت\s+/, /^\s*قیمت\s*و\s*خرید\s+/, /^\s*خرید\s+/, /\s*(با|در)\s*قیمت\s*(روز|مناسب|ارزان|عمده)?.*$/, /\s*خرید\s*(آنلاین|اینترنتی|قسطی|اقساطی).*$/, /\s*(ارسال\s*رایگان|تخفیف|گارانتی|اصل|اورجینال).*$/];
   const isTorobHost = () => location.hostname.toLowerCase().replace(/^www\./, '') === 'torob.com';
   const isTorobProductPath = () => /^\/p\/[^/]+(?:\/|$)/i.test(location.pathname);
+  const unavailablePrefix = /^نام[\s‌]*وجود[\s‌:：|–—-]*/u;
   function cleanTitle(raw) {
-    const parts = String(raw || '').split(/\s*[|—–]\s*|\s+-\s+/).map(s => s.trim()).filter(Boolean);
+    const parts = String(raw || '').trim().replace(unavailablePrefix, '').split(/\s*[|—–]\s*|\s+-\s+/).map(s => s.trim()).filter(Boolean);
     let t = parts.filter((p, i) => i === 0 || (!isStoreName(p) && hasUnit(p))).join(' - ').replace(/\d[\d٬,،\s]*\s*(تومان|تومن|ت)\b.*$/u, '').replace(/\s+/g, ' ').trim();
     for (const r of NAME_JUNK) t = t.replace(r, '').trim();
     return t.slice(0, 120);
@@ -300,7 +301,10 @@ const Extract = (() => {
     if (!price) { const v = unstruckPrice(); if (v) { price = v; src = 'قیمت بدون خط‌خوردگی'; } }
     if (!price) { const v = nearBuyButton(); if (v) { price = v; src = 'نزدیک دکمهٔ خرید'; } }
     const dk = digikalaIds();
-    const out = { title: name, price, priceSource: src, oldPrice: price ? claimedOldPrice(price) : null, nameCandidates: cands, color: selectedColor(),
+    const stock = [].concat(ld.offers || []).map(offer => String(offer?.availability || ''));
+    const unavailable = !!dk && (unavailablePrefix.test(h1) || (stock.length > 0 && stock.every(value => /(?:OutOfStock|SoldOut|Discontinued)$/i.test(value))));
+    if (unavailable) { price = null; src = ''; }
+    const out = { title: name, unavailable, price, priceSource: src, oldPrice: price ? claimedOldPrice(price) : null, nameCandidates: cands, color: selectedColor(),
       host: location.hostname.replace(/^www\./, ''), url: location.href, id: dk ? dk.pid : '', variantId: dk ? dk.variantId : '' };
     Log.info('extract', `name="${name}" price=${price || '—'} src=${src || '—'} old=${out.oldPrice || '—'}`);
     return out;
