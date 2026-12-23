@@ -39,7 +39,7 @@ unsafe extern "system" fn events(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
         }
         return 0;
     }
-    if let Some(result) = super::native::event(hwnd, msg, wp) {
+    if let Some(result) = super::native::event(hwnd, msg, wp, lp) {
         return result;
     }
     DefWindowProcW(hwnd, msg, wp, lp)
@@ -64,8 +64,8 @@ pub fn run(show: bool) {
             WS_OVERLAPPEDWINDOW,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
-            850,
-            625,
+            980,
+            740,
             null_mut(),
             null_mut(),
             instance,

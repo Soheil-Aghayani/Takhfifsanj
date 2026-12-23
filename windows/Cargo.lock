@@ -1401,7 +1401,7 @@ dependencies = [
 
 [[package]]
 name = "takhfifsanj"
-version = "15.2.79"
+version = "15.2.80"
 dependencies = [
  "axum",
  "base64 0.22.1",

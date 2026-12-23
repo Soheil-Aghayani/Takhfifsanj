@@ -8,8 +8,13 @@ use windows_sys::{
     core::w,
     Win32::{
         Foundation::*,
-        Graphics::Gdi::*,
-        UI::{Controls::Dialogs::*, Shell::ShellExecuteW, WindowsAndMessaging::*},
+        Graphics::{Dwm::DwmSetWindowAttribute, Gdi::*},
+        System::Registry::*,
+        UI::{
+            Controls::{Dialogs::*, DRAWITEMSTRUCT, ODS_DISABLED, ODS_FOCUS, ODS_SELECTED},
+            Shell::ShellExecuteW,
+            WindowsAndMessaging::*,
+        },
     },
 };
 
@@ -20,6 +25,14 @@ pub const SHOW: u32 = WM_APP + 21;
 
 #[derive(Default)]
 struct Ui {
+    title: HWND,
+    subtitle: HWND,
+    heading: HWND,
+    font: HFONT,
+    title_font: HFONT,
+    background: HBRUSH,
+    surface: HBRUSH,
+    dark: bool,
     query: HWND,
     search: HWND,
     info: HWND,
@@ -148,10 +161,59 @@ unsafe fn refresh(ui: &mut Ui, data: Value) {
         },
     );
 }
-pub unsafe fn event(window: HWND, msg: u32, wp: WPARAM) -> Option<LRESULT> {
+pub unsafe fn event(window: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
     match msg {
         WM_CREATE => {
             UI.with_borrow_mut(|ui| {
+                ui.dark = system_is_dark();
+                ui.background = CreateSolidBrush(palette(ui.dark).0);
+                ui.surface = CreateSolidBrush(palette(ui.dark).1);
+                ui.font = CreateFontW(
+                    -17,
+                    0,
+                    0,
+                    0,
+                    FW_NORMAL as i32,
+                    0,
+                    0,
+                    0,
+                    DEFAULT_CHARSET as u32,
+                    0,
+                    0,
+                    CLEARTYPE_QUALITY as u32,
+                    0,
+                    w!("Segoe UI"),
+                );
+                ui.title_font = CreateFontW(
+                    -28,
+                    0,
+                    0,
+                    0,
+                    FW_SEMIBOLD as i32,
+                    0,
+                    0,
+                    0,
+                    DEFAULT_CHARSET as u32,
+                    0,
+                    0,
+                    CLEARTYPE_QUALITY as u32,
+                    0,
+                    w!("Segoe UI"),
+                );
+                let dark: i32 = ui.dark.into();
+                let backdrop: i32 = 2;
+                let _ = DwmSetWindowAttribute(
+                    window,
+                    20,
+                    &dark as *const _ as _,
+                    std::mem::size_of_val(&dark) as u32,
+                );
+                let _ = DwmSetWindowAttribute(
+                    window,
+                    38,
+                    &backdrop as *const _ as _,
+                    std::mem::size_of_val(&backdrop) as u32,
+                );
                 let child = |class, label, style, id| {
                     let control = CreateWindowExW(
                         WS_EX_RTLREADING,
@@ -167,21 +229,30 @@ pub unsafe fn event(window: HWND, msg: u32, wp: WPARAM) -> Option<LRESULT> {
                         null_mut(),
                         null_mut(),
                     );
-                    SendMessageW(
-                        control,
-                        WM_SETFONT,
-                        GetStockObject(DEFAULT_GUI_FONT) as usize,
-                        1,
-                    );
+                    SendMessageW(control, WM_SETFONT, ui.font as usize, 1);
                     control
                 };
+                ui.title = child(w!("STATIC"), w!("تخفیف‌سنج"), 2, 30);
+                SendMessageW(ui.title, WM_SETFONT, ui.title_font as usize, 1);
+                ui.subtitle = child(
+                    w!("STATIC"),
+                    w!("مقایسهٔ قیمت و کالکشن‌های شما"),
+                    2,
+                    31,
+                );
+                ui.heading = child(w!("STATIC"), w!("پیشنهادها"), 2, 32);
                 ui.query = child(
                     w!("EDIT"),
                     w!(""),
-                    WS_BORDER | WS_TABSTOP | ES_RIGHT as u32 | ES_AUTOHSCROLL as u32,
+                    WS_TABSTOP | ES_RIGHT as u32 | ES_AUTOHSCROLL as u32,
                     10,
                 );
-                ui.search = child(w!("BUTTON"), w!("مقایسه"), WS_TABSTOP, 11);
+                ui.search = child(
+                    w!("BUTTON"),
+                    w!("مقایسه"),
+                    WS_TABSTOP | BS_OWNERDRAW as u32,
+                    11,
+                );
                 ui.info = child(
                     w!("EDIT"),
                     w!("نام محصول را وارد کنید یا صفحهٔ محصول را در مرورگر باز کنید."),
@@ -191,11 +262,21 @@ pub unsafe fn event(window: HWND, msg: u32, wp: WPARAM) -> Option<LRESULT> {
                 ui.offers = child(
                     w!("LISTBOX"),
                     w!(""),
-                    WS_BORDER | WS_TABSTOP | WS_VSCROLL | LBS_NOTIFY as u32,
+                    WS_TABSTOP | WS_VSCROLL | LBS_NOTIFY as u32,
                     13,
                 );
-                ui.seller = child(w!("BUTTON"), w!("باز کردن فروشنده"), WS_TABSTOP, 14);
-                ui.torob = child(w!("BUTTON"), w!("مشاهدهٔ نتایج در ترب"), WS_TABSTOP, 15);
+                ui.seller = child(
+                    w!("BUTTON"),
+                    w!("باز کردن فروشنده"),
+                    WS_TABSTOP | BS_OWNERDRAW as u32,
+                    14,
+                );
+                ui.torob = child(
+                    w!("BUTTON"),
+                    w!("مشاهدهٔ نتایج در ترب"),
+                    WS_TABSTOP | BS_OWNERDRAW as u32,
+                    15,
+                );
                 for (i, label) in [
                     w!("ذخیره"),
                     w!("کالکشن‌ها"),
@@ -205,7 +286,12 @@ pub unsafe fn event(window: HWND, msg: u32, wp: WPARAM) -> Option<LRESULT> {
                 .into_iter()
                 .enumerate()
                 {
-                    ui.tools[i] = child(w!("BUTTON"), label, WS_TABSTOP, i + 16);
+                    ui.tools[i] = child(
+                        w!("BUTTON"),
+                        label,
+                        WS_TABSTOP | BS_OWNERDRAW as u32,
+                        i + 16,
+                    );
                 }
                 ui.tools[4] = child(
                     w!("EDIT"),
@@ -220,39 +306,131 @@ pub unsafe fn event(window: HWND, msg: u32, wp: WPARAM) -> Option<LRESULT> {
         WM_SIZE => {
             let mut bounds = RECT::default();
             GetClientRect(window, &mut bounds);
-            let width = bounds.right.max(350);
+            let width = bounds.right.max(520);
+            let bottom = bounds.bottom.max(530);
+            let margin = 28;
             UI.with_borrow(|ui| {
-                MoveWindow(ui.search, 16, 16, 92, 33, 1);
-                MoveWindow(ui.query, 118, 16, width - 134, 33, 1);
+                MoveWindow(ui.title, width - 260, 20, 230, 42, 1);
+                MoveWindow(ui.subtitle, width - 380, 61, 350, 28, 1);
+                MoveWindow(ui.query, 150, 112, width - 190, 32, 1);
+                MoveWindow(ui.search, 30, 104, 104, 48, 1);
+                let tool_width = ((width - 72) / 5).max(94);
                 for (i, tool) in ui.tools.iter().take(4).enumerate() {
-                    MoveWindow(*tool, 16 + i as i32 * 105, 58, 98, 31, 1);
+                    MoveWindow(
+                        *tool,
+                        margin + i as i32 * (tool_width + 4),
+                        170,
+                        tool_width,
+                        44,
+                        1,
+                    );
                 }
-                MoveWindow(ui.tools[4], 439, 58, (width - 455).max(100), 31, 1);
-                MoveWindow(ui.info, 16, 98, width - 32, 155, 1);
                 MoveWindow(
-                    ui.offers,
-                    16,
-                    265,
-                    width - 32,
-                    (bounds.bottom - 320).max(50),
-                    1,
-                );
-                MoveWindow(
-                    ui.seller,
-                    width - 176,
-                    (bounds.bottom - 48).max(285),
-                    160,
-                    32,
-                    1,
-                );
-                MoveWindow(
-                    ui.torob,
-                    width - 365,
-                    (bounds.bottom - 48).max(285),
+                    ui.tools[4],
+                    margin + 4 * (tool_width + 4) + 10,
                     178,
-                    32,
+                    (width - (margin + 4 * (tool_width + 4) + 24)).max(90),
+                    28,
                     1,
                 );
+                MoveWindow(ui.info, 42, 236, width - 84, 108, 1);
+                MoveWindow(ui.heading, width - 205, 357, 165, 28, 1);
+                MoveWindow(ui.offers, 42, 396, width - 84, (bottom - 475).max(55), 1);
+                MoveWindow(ui.seller, width - 205, bottom - 65, 175, 42, 1);
+                MoveWindow(ui.torob, width - 402, bottom - 65, 185, 42, 1);
+            });
+            InvalidateRect(window, null_mut(), 1);
+        }
+        WM_GETMINMAXINFO => {
+            let limits = &mut *(lp as *mut MINMAXINFO);
+            limits.ptMinTrackSize.x = 560;
+            limits.ptMinTrackSize.y = 570;
+        }
+        WM_ERASEBKGND => return Some(1),
+        WM_PAINT => {
+            let mut paint: PAINTSTRUCT = std::mem::zeroed();
+            let dc = BeginPaint(window, &mut paint);
+            let mut bounds = RECT::default();
+            GetClientRect(window, &mut bounds);
+            UI.with_borrow(|ui| {
+                FillRect(dc, &bounds, ui.background);
+                draw_card(
+                    dc,
+                    RECT {
+                        left: 28,
+                        top: 98,
+                        right: bounds.right - 28,
+                        bottom: 160,
+                    },
+                    ui.dark,
+                );
+                draw_card(
+                    dc,
+                    RECT {
+                        left: 28,
+                        top: 225,
+                        right: bounds.right - 28,
+                        bottom: 350,
+                    },
+                    ui.dark,
+                );
+                draw_card(
+                    dc,
+                    RECT {
+                        left: 28,
+                        top: 385,
+                        right: bounds.right - 28,
+                        bottom: (bounds.bottom - 74).max(450),
+                    },
+                    ui.dark,
+                );
+            });
+            EndPaint(window, &paint);
+        }
+        WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX | WM_CTLCOLORSTATIC => {
+            let dc = wp as HDC;
+            let control = lp as HWND;
+            return Some(UI.with_borrow(|ui| {
+                let (_, surface, ink, muted) = palette(ui.dark);
+                SetTextColor(dc, if control == ui.subtitle { muted } else { ink });
+                SetBkColor(dc, surface);
+                SetBkMode(dc, OPAQUE as i32);
+                if control == ui.title || control == ui.subtitle || control == ui.heading {
+                    SetBkColor(dc, palette(ui.dark).0);
+                    ui.background as LRESULT
+                } else {
+                    ui.surface as LRESULT
+                }
+            }));
+        }
+        WM_DRAWITEM => {
+            let item = &*(lp as *const DRAWITEMSTRUCT);
+            UI.with_borrow(|ui| draw_button(item, ui.dark));
+            return Some(1);
+        }
+        WM_SETTINGCHANGE => {
+            UI.with_borrow_mut(|ui| {
+                let dark = system_is_dark();
+                if dark != ui.dark {
+                    ui.dark = dark;
+                    DeleteObject(ui.background as _);
+                    DeleteObject(ui.surface as _);
+                    ui.background = CreateSolidBrush(palette(dark).0);
+                    ui.surface = CreateSolidBrush(palette(dark).1);
+                    let value: i32 = dark.into();
+                    let _ = DwmSetWindowAttribute(
+                        window,
+                        20,
+                        &value as *const _ as _,
+                        std::mem::size_of_val(&value) as u32,
+                    );
+                    RedrawWindow(
+                        window,
+                        null_mut(),
+                        null_mut(),
+                        RDW_INVALIDATE | RDW_ALLCHILDREN,
+                    );
+                }
             });
         }
         SHOW => {
@@ -462,4 +640,115 @@ unsafe fn save_current(ui: &mut Ui) {
         };
         *SAVED.lock().unwrap() = Some(message.into());
     });
+}
+
+fn palette(dark: bool) -> (u32, u32, u32, u32) {
+    if dark {
+        (0x201b18, 0x302a25, 0xf6f2ec, 0xbfb5aa)
+    } else {
+        (0xf5f2ee, 0xffffff, 0x292621, 0x77716b)
+    }
+}
+unsafe fn system_is_dark() -> bool {
+    let mut value = 1u32;
+    let mut size = std::mem::size_of_val(&value) as u32;
+    let status = RegGetValueW(
+        HKEY_CURRENT_USER,
+        w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"),
+        w!("AppsUseLightTheme"),
+        RRF_RT_REG_DWORD,
+        null_mut(),
+        &mut value as *mut _ as _,
+        &mut size,
+    );
+    status == 0 && value == 0
+}
+unsafe fn draw_card(dc: HDC, rect: RECT, dark: bool) {
+    let brush = CreateSolidBrush(palette(dark).1);
+    let pen = CreatePen(PS_SOLID, 1, if dark { 0x49413a } else { 0xe7ded4 });
+    let old_brush = SelectObject(dc, brush as _);
+    let old_pen = SelectObject(dc, pen as _);
+    RoundRect(dc, rect.left, rect.top, rect.right, rect.bottom, 24, 24);
+    SelectObject(dc, old_pen);
+    SelectObject(dc, old_brush);
+    DeleteObject(pen as _);
+    DeleteObject(brush as _);
+}
+unsafe fn draw_button(item: &DRAWITEMSTRUCT, dark: bool) {
+    let accent = item.CtlID == 11;
+    let pressed = item.itemState & ODS_SELECTED != 0;
+    let fill = if accent {
+        if pressed {
+            0x57b8d7
+        } else {
+            0x68c8ef
+        }
+    } else if dark {
+        if pressed {
+            0x56493a
+        } else {
+            0x3a332d
+        }
+    } else if pressed {
+        0xede4d9
+    } else {
+        0xffffff
+    };
+    let ink = if accent { 0x1d201f } else { palette(dark).2 };
+    let rect = item.rcItem;
+    let brush = CreateSolidBrush(fill);
+    let pen = CreatePen(
+        PS_SOLID,
+        1,
+        if accent {
+            fill
+        } else if dark {
+            0x544940
+        } else {
+            0xe4dbd1
+        },
+    );
+    let old_brush = SelectObject(item.hDC, brush as _);
+    let old_pen = SelectObject(item.hDC, pen as _);
+    RoundRect(
+        item.hDC,
+        rect.left + 1,
+        rect.top + 1,
+        rect.right - 1,
+        rect.bottom - 1,
+        16,
+        16,
+    );
+    SelectObject(item.hDC, old_pen);
+    SelectObject(item.hDC, old_brush);
+    DeleteObject(pen as _);
+    DeleteObject(brush as _);
+    let mut label = vec![0u16; 256];
+    let len = GetWindowTextW(item.hwndItem, label.as_mut_ptr(), label.len() as i32);
+    let mut text_rect = rect;
+    text_rect.left += 6;
+    text_rect.right -= 6;
+    SetBkMode(item.hDC, TRANSPARENT as i32);
+    SetTextColor(
+        item.hDC,
+        if item.itemState & ODS_DISABLED != 0 {
+            palette(dark).3
+        } else {
+            ink
+        },
+    );
+    DrawTextW(
+        item.hDC,
+        label.as_ptr(),
+        len,
+        &mut text_rect,
+        DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_RTLREADING | DT_END_ELLIPSIS,
+    );
+    if item.itemState & ODS_FOCUS != 0 {
+        text_rect.left += 4;
+        text_rect.right -= 4;
+        text_rect.top += 4;
+        text_rect.bottom -= 4;
+        DrawFocusRect(item.hDC, &text_rect);
+    }
 }

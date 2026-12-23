@@ -212,7 +212,7 @@ async fn main() {
         return;
     };
     let client = reqwest::Client::builder()
-        .user_agent("Takhfifsanj-Windows/15.2.79")
+        .user_agent(concat!("Takhfifsanj-Windows/", env!("CARGO_PKG_VERSION")))
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(20))
         .build()
