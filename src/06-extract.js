@@ -66,6 +66,20 @@ const Extract = (() => {
     }) : visible;
     return (choices[0] || headings[0])?.textContent?.trim() || '';
   }
+  // The supermarket product view can render its name as plain text and leave
+  // the document title at the generic supermarket name.
+  function supermarketHeading(root) {
+    if (!/^\/supermarket\/(?:product|products|p)\//i.test(location.pathname)) return '';
+    const named = [...root.querySelectorAll('[data-testid*="product-title" i], [class*="product-title" i], [itemprop="name"]')]
+      .map(el => cleanTitle(el.textContent)).find(t => U.tokens(t).length >= 2 && !isStoreName(t));
+    if (named) return named;
+    const lines = String(root.body?.innerText || '').split(/[\n\r]+/).map(s => s.trim()).filter(Boolean);
+    const back = lines.findIndex(line => U.normalize(line).includes('بازگشت به دیجی کالا'));
+    if (back < 0) return '';
+    return lines.slice(back + 1, back + 9).map(cleanTitle)
+      .filter(t => U.tokens(t).length >= 2 && /[آ-یa-z]/i.test(t) && !isStoreName(t) && !/^(?:جزئیات|نظرات|امتیاز)/.test(t))
+      .sort((a, b) => U.tokens(b).length - U.tokens(a).length || b.length - a.length)[0] || '';
+  }
 
   // ---- strike-through detection ----
   const STRIKE_CLASS = /line-through|strikethrough|(^|[\s_:-])(old|del|strike|discount)(?=$|[\s_:-])/i;
@@ -227,9 +241,18 @@ const Extract = (() => {
       : (root.body?.innerText || root.documentElement?.innerText || root.innerText || '');
     const m = U.digits(text).match(/رنگ\s*[:：]\s*([^\n\r]{1,30})/); return m ? m[1].trim() : '';
   }
+  function digikalaRouteId(path, search = '') {
+    const params = new URLSearchParams(search);
+    const m = path.match(/(?:^|\/)dkp-(\d+)(?:\/|$)/i)
+      || path.match(/^\/supermarket\/(?:product|products|p)\/(\d+)(?:\/|$)/i);
+    const queryId = params.get('product_id') || params.get('dkPid') || '';
+    return m?.[1] || (/^\/supermarket\/(?:product|products|p)\//i.test(path) && /^\d+$/.test(queryId) ? queryId : '');
+  }
   function digikalaIds() {
-    const m = location.pathname.match(/dkp-(\d+)/i); const v = new URLSearchParams(location.search).get('variant_id');
-    return m ? { pid: m[1], variantId: v || '' } : null;
+    if (!/^(?:www\.)?digikala\.com$/i.test(location.hostname)) return null;
+    const params = new URLSearchParams(location.search);
+    const pid = digikalaRouteId(location.pathname, location.search);
+    return pid ? { pid, variantId: params.get('variant_id') || '' } : null;
   }
   function selectionSignature() {
     const ids = digikalaIds();
@@ -256,7 +279,7 @@ const Extract = (() => {
     }
     const ld = jsonLd(root) || {};
     const meta = sel => root.querySelector(sel)?.getAttribute('content') || '';
-    const h1 = pageHeading(root);
+    const h1 = pageHeading(root) || supermarketHeading(root);
     const cands = [h1, ld.name, meta('meta[property="og:title"]'), root.title, titleFromUrl()].map(cleanTitle).filter(c => c && !isStoreName(c) && !/^فروشگاه\s*اینترنتی/.test(c));
     let name = cands[0] || '';
     if (U.tokens(name).length < 3) { const alt = cands.find(c => U.tokens(c).length >= 3); if (alt) name = alt; }
@@ -283,11 +306,11 @@ const Extract = (() => {
     return out;
   }
   function looksLikeProductPage() {
-    if (/dkp-\d+/i.test(location.pathname)) return true;
+    if (/^(?:www\.)?digikala\.com$/i.test(location.hostname)) return !!digikalaIds();
     if (isTorobHost()) return isTorobProductPath();
     if (document.querySelector('meta[property="og:type"][content*="product"]')) return true;
     if (jsonLd(document)) return true;
     return !!([...document.querySelectorAll('button')].some(b => /افزودن به سبد/.test(b.textContent || '')) && document.querySelector('h1'));
   }
-  return { KNOWN, isStoreName, matchKnownSite, cleanTitle, coreTitle, jsonLd, reconcileJsonLd, product, looksLikeProductPage, digikalaIds, selectedColor, selectionSignature, watchVariantSelection, buyBarPrice, claimedOldPrice };
+  return { KNOWN, isStoreName, matchKnownSite, cleanTitle, coreTitle, jsonLd, reconcileJsonLd, product, looksLikeProductPage, digikalaIds, digikalaRouteId, selectedColor, selectionSignature, watchVariantSelection, buyBarPrice, claimedOldPrice };
 })();

@@ -1,0 +1,16 @@
+[package]
+name = "takhfifsanj"
+version = "15.2.78"
+edition = "2021"
+
+[dependencies]
+windows-sys = {version="0.61",features=["Win32_Foundation","Win32_UI_WindowsAndMessaging","Win32_UI_Shell","Win32_System_LibraryLoader","Win32_Graphics_Gdi"]}
+axum = "0.8"
+tokio = { version = "1", features = ["rt-multi-thread","macros","net","time"] }
+serde_json = "1"
+reqwest = {version="0.12",default-features=false,features=["native-tls","json"]}
+getrandom = '0.4'
+base64 = '0.22'
+
+[profile.release]
+strip=true

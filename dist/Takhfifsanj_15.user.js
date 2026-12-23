@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         تخفیف‌سنج
 // @namespace    ghafel-com-pro
-// @version      15.2.75
+// @version      15.2.78
 // @description  مقایسهٔ قیمت فروشندگان، تاریخچهٔ قیمت دیجی‌کالا، بازرس تخفیف، واچ‌لیست و هشدار قیمت
 // @author       GHAFEL_com (Original Creator)
 // @contributor  RealMahdi_a (Upgrade & Development)
@@ -24,7 +24,7 @@
 // @noframes
 // @run-at       document-idle
 // ==/UserScript==
-/* تخفیف‌سنج 15.2.75 — Original Creator: GHAFEL_com (https://t.me/GHAFEL_com) · Upgrade & Development: RealMahdi_a (https://t.me/RealMahdi_a) · Website: https://aqilistudio.ir/
+/* تخفیف‌سنج 15.2.78 — Original Creator: GHAFEL_com (https://t.me/GHAFEL_com) · Upgrade & Development: RealMahdi_a (https://t.me/RealMahdi_a) · Website: https://aqilistudio.ir/
    Built from readable modules in /src. The 8.7 engine logic is preserved in src/06-extract.js (extraction),
    src/07-match.js (baseline rule) and src/08-sources.js (Torob flow). */
 (function () {
@@ -530,6 +530,20 @@ const Extract = (() => {
     }) : visible;
     return (choices[0] || headings[0])?.textContent?.trim() || '';
   }
+  // The supermarket product view can render its name as plain text and leave
+  // the document title at the generic supermarket name.
+  function supermarketHeading(root) {
+    if (!/^\/supermarket\/(?:product|products|p)\//i.test(location.pathname)) return '';
+    const named = [...root.querySelectorAll('[data-testid*="product-title" i], [class*="product-title" i], [itemprop="name"]')]
+      .map(el => cleanTitle(el.textContent)).find(t => U.tokens(t).length >= 2 && !isStoreName(t));
+    if (named) return named;
+    const lines = String(root.body?.innerText || '').split(/[\n\r]+/).map(s => s.trim()).filter(Boolean);
+    const back = lines.findIndex(line => U.normalize(line).includes('بازگشت به دیجی کالا'));
+    if (back < 0) return '';
+    return lines.slice(back + 1, back + 9).map(cleanTitle)
+      .filter(t => U.tokens(t).length >= 2 && /[آ-یa-z]/i.test(t) && !isStoreName(t) && !/^(?:جزئیات|نظرات|امتیاز)/.test(t))
+      .sort((a, b) => U.tokens(b).length - U.tokens(a).length || b.length - a.length)[0] || '';
+  }
 
   // ---- strike-through detection ----
   const STRIKE_CLASS = /line-through|strikethrough|(^|[\s_:-])(old|del|strike|discount)(?=$|[\s_:-])/i;
@@ -691,9 +705,18 @@ const Extract = (() => {
       : (root.body?.innerText || root.documentElement?.innerText || root.innerText || '');
     const m = U.digits(text).match(/رنگ\s*[:：]\s*([^\n\r]{1,30})/); return m ? m[1].trim() : '';
   }
+  function digikalaRouteId(path, search = '') {
+    const params = new URLSearchParams(search);
+    const m = path.match(/(?:^|\/)dkp-(\d+)(?:\/|$)/i)
+      || path.match(/^\/supermarket\/(?:product|products|p)\/(\d+)(?:\/|$)/i);
+    const queryId = params.get('product_id') || params.get('dkPid') || '';
+    return m?.[1] || (/^\/supermarket\/(?:product|products|p)\//i.test(path) && /^\d+$/.test(queryId) ? queryId : '');
+  }
   function digikalaIds() {
-    const m = location.pathname.match(/dkp-(\d+)/i); const v = new URLSearchParams(location.search).get('variant_id');
-    return m ? { pid: m[1], variantId: v || '' } : null;
+    if (!/^(?:www\.)?digikala\.com$/i.test(location.hostname)) return null;
+    const params = new URLSearchParams(location.search);
+    const pid = digikalaRouteId(location.pathname, location.search);
+    return pid ? { pid, variantId: params.get('variant_id') || '' } : null;
   }
   function selectionSignature() {
     const ids = digikalaIds();
@@ -720,7 +743,7 @@ const Extract = (() => {
     }
     const ld = jsonLd(root) || {};
     const meta = sel => root.querySelector(sel)?.getAttribute('content') || '';
-    const h1 = pageHeading(root);
+    const h1 = pageHeading(root) || supermarketHeading(root);
     const cands = [h1, ld.name, meta('meta[property="og:title"]'), root.title, titleFromUrl()].map(cleanTitle).filter(c => c && !isStoreName(c) && !/^فروشگاه\s*اینترنتی/.test(c));
     let name = cands[0] || '';
     if (U.tokens(name).length < 3) { const alt = cands.find(c => U.tokens(c).length >= 3); if (alt) name = alt; }
@@ -747,13 +770,13 @@ const Extract = (() => {
     return out;
   }
   function looksLikeProductPage() {
-    if (/dkp-\d+/i.test(location.pathname)) return true;
+    if (/^(?:www\.)?digikala\.com$/i.test(location.hostname)) return !!digikalaIds();
     if (isTorobHost()) return isTorobProductPath();
     if (document.querySelector('meta[property="og:type"][content*="product"]')) return true;
     if (jsonLd(document)) return true;
     return !!([...document.querySelectorAll('button')].some(b => /افزودن به سبد/.test(b.textContent || '')) && document.querySelector('h1'));
   }
-  return { KNOWN, isStoreName, matchKnownSite, cleanTitle, coreTitle, jsonLd, reconcileJsonLd, product, looksLikeProductPage, digikalaIds, selectedColor, selectionSignature, watchVariantSelection, buyBarPrice, claimedOldPrice };
+  return { KNOWN, isStoreName, matchKnownSite, cleanTitle, coreTitle, jsonLd, reconcileJsonLd, product, looksLikeProductPage, digikalaIds, digikalaRouteId, selectedColor, selectionSignature, watchVariantSelection, buyBarPrice, claimedOldPrice };
 })();
 
 
@@ -783,10 +806,16 @@ const Match = (() => {
   }
   function modelCodeMatch(src, cand) {
     const codes = modelCodes(src), candidateCodes = new Set(modelCodes(cand));
-    const compatible = (source, candidate) => source === candidate
+    const submodels = new Map([...U.digits(cand).matchAll(/\b([a-z]{2,}\d+[a-z0-9]*)\/(\d{2})(?!\d)/gi)]
+      .map(m => [(m[1] + m[2]).toLowerCase(), m[1].toLowerCase()]));
+    const compatible = (source, candidate) => source === candidate || submodels.get(candidate) === source
       || (/^\d{3,6}$/.test(source) && candidate.endsWith(source))
       || (/^\d{3,6}$/.test(candidate) && source.endsWith(candidate));
-    const found = codes.filter(code => [...candidateCodes].some(candidate => compatible(code, candidate)));
+    let found = codes.filter(code => [...candidateCodes].some(candidate => compatible(code, candidate)));
+    // A title can explicitly pair a retail model with its manufacturer code.
+    // Accept either spelling only when the candidate contains no other model.
+    const paired = codes.length === 2 && codes.some(c => c.length <= 4) && codes.some(c => c.length >= 6);
+    if (paired && found.length && [...candidateCodes].every(c => codes.some(s => compatible(s, c)))) found = codes;
     return { codes, found, missing: codes.filter(code => !found.includes(code)) };
   }
   const UNITS = [['channel', /channel|ch|کاناله/], ['gb', /گیگابایت|گیگ|gb/], ['tb', /ترابایت|tb/], ['ml', /میلی ?لیتر|ml/], ['kg', /کیلوگرم|کیلو|kg/], ['g', /گرم|gr|(?<![a-z])g(?![a-z])/], ['mah', /mah|میلی ?آمپر/], ['w', /وات|(?<![a-z])w(?![a-z])/], ['inch', /اینچ|inch/], ['cm', /سانتی ?متر|cm/], ['mm', /میلی ?متر|mm/]];
@@ -814,7 +843,10 @@ const Match = (() => {
     ['sadoer', ['sadoer', 'سادور', 'سادوئر']],
     ['hiska', ['hiska', 'هیسکا']], ['onikuma', ['onikuma', 'اونیکوما', 'آنیکوما']],
     ['mcdodo', ['mcdodo', 'مک دودو', 'مک‌دودو']], ['anker', ['anker', 'انکر']],
-    ['xiaomi', ['xiaomi', 'شیائومی', 'شیاومی']], ['samsung', ['samsung', 'سامسونگ']],
+    ['xiaomi', ['xiaomi', 'شیائومی', 'شیاومی', 'mijia', 'میجیا']], ['samsung', ['samsung', 'سامسونگ']],
+    ['philips', ['philips', 'فیلیپس', 'فلیپس', 'فیلپس']],
+    ['seuzio', ['seuzio', 'سیوزیو']], ['casio', ['casio', 'کاسیو']],
+    ['nivea', ['nivea', 'نیوآ', 'نیو آ', 'نیوا']], ['sandisk', ['sandisk', 'سن دیسک', 'سندیسک']],
     ['apple', ['apple', 'اپل']], ['huawei', ['huawei', 'هواوی']],
     ['ugreen', ['ugreen', 'یوگرین']], ['ldnio', ['ldnio', 'الدینیو']],
     ['prime', ['prime', 'پرایم']], ['defacto', ['defacto', 'دفکتو', 'دفاکتو']],
@@ -847,10 +879,13 @@ const Match = (() => {
     let text = ' ' + U.normalize(raw) + ' ';
     const aliases = BRAND_FAMILIES.flatMap(([id, names]) => names.map(name => [U.normalize(name), id]));
     const words = [...aliases, ['گوشی موبایل', 'phone'], ['گوشی', 'phone'], ['موبایل', 'phone'], ['smartphone', 'phone'],
-      ['فلوئیدی', 'فلوئید'], ['فلویید', 'فلوئید'], ['بلوتوثی', 'بلوتوث'], ['ضدآفتاب', 'ضد آفتاب'], ['sunscreen', 'ضد آفتاب'], ['بی رنگ', 'invisible'], ['نامرئی', 'invisible']];
+      ['فلوئیدی', 'فلوئید'], ['فلویید', 'فلوئید'], ['بلوتوثی', 'بلوتوث'], ['ضدآفتاب', 'ضد آفتاب'], ['sunscreen', 'ضد آفتاب'], ['بی رنگ', 'invisible'], ['نامرئی', 'invisible'],
+      ['ماشین اصلاح موی صورت', 'ریش تراش'], ['ماشین اصلاح صورت', 'ریش تراش'],
+      ['مناسب انواع پوست', '']];
     for (const [from, to] of words.sort((a, b) => b[0].length - a[0].length)) text = text.split(' ' + from + ' ').join(' ' + to + ' ');
-    text = text.replace(/(\d+)\s+(گیگابایت|گیگ|gb|میلی لیتر|ml)(?=\s)/g, (_, n, unit) => n + (/^(گیگابایت|گیگ|gb)$/.test(unit) ? 'gb' : 'ml'));
-    return [...new Set(text.trim().split(/\s+/).filter(token => token && !U.STOP.has(token) && !['model', 'ظرفیت', 'شماره'].includes(token)))];
+    text = text.replace(/(\d+)\s*(گیگابایت|گیگ|gb|میلی لیتر|میلیلیتر|میل|ml|گرمی|گرم|gr|g)(?=\s)/g, (_, n, unit) => n + (/^(گیگابایت|گیگ|gb)$/.test(unit) ? 'gb' : /^(میلی لیتر|میلیلیتر|میل|ml)$/.test(unit) ? 'ml' : 'g'));
+    if (text.includes(' چای ')) text = text.replace(/ (?:خارجی|سیاه) /g, ' ');
+    return [...new Set(text.trim().split(/\s+/).filter(token => token && !U.STOP.has(token) && !['model', 'ظرفیت', 'حجم', 'شماره'].includes(token)))];
   }
   function brandFamilies(raw) {
     const text = ' ' + U.normalize(raw) + ' ';
@@ -863,6 +898,13 @@ const Match = (() => {
     ['case', ['قاب', 'کاور', 'case', 'phone cover', 'cover']],
     ['screen-protector', ['گلس', 'محافظ صفحه', 'screen protector', 'tempered glass']],
     ['phones', ['گوشی موبایل', 'گوشی', 'موبایل', 'smartphone', 'mobile phone', 'phone']],
+    ['shaver', ['ماشین اصلاح موی صورت', 'ماشین اصلاح صورت', 'ریش تراش', 'shaver']],
+    ['hairdryer', ['سشوار', 'hair dryer', 'hairdryer']],
+    ['drill', ['دریل', 'drill']], ['mouse', ['ماوس', 'mouse']],
+    ['calculator', ['ماشین حساب', 'calculator']],
+    ['moisturizer', ['کرم مرطوب کننده', 'moisturizer', 'moisturiser']],
+    ['tea', ['چای', 'tea']], ['scale', ['ترازو', 'scale']],
+    ['usb-storage', ['فلش مموری', 'usb flash drive']],
     ...PRODUCT_TYPES
   ];
   function productKind(raw) {
@@ -902,6 +944,13 @@ const Match = (() => {
     const sourceKind = productKind(source), candidateKind = productKind(candidate);
     if (sourceKind && candidateKind && sourceKind !== candidateKind)
       return { ok: false, score: 0, level: 'low', flags: ['category-mismatch'], reasons: ['نوع کالای نتیجه با محصول صفحه متفاوت است'] };
+    const qualifierGroups = sourceKind === 'tea' ? [['سیاه', 'سبز', 'سفید', 'اولانگ']]
+      : sourceKind === 'moisturizer' ? [['خشک', 'چرب', 'مختلط', 'حساس']] : [];
+    for (const group of qualifierGroups) {
+      const a = group.filter(word => hasPhrase(source, word)), b = group.filter(word => hasPhrase(candidate, word));
+      if (a.length && b.length && !a.some(word => b.includes(word)))
+        return { ok: false, score: 0, level: 'low', flags: ['spec-mismatch'], reasons: ['ویژگی محصول متفاوت است'] };
+    }
     const sourceCount = packageCount(source), candidateCount = packageCount(candidate);
     if (sourceCount && candidateCount && sourceCount !== candidateCount || strict && !sourceCount && candidateCount > 1)
       return { ok: false, score: 0, level: 'low', flags: ['package-mismatch'], reasons: ['تعداد کالا در بسته متفاوت است'] };
@@ -933,6 +982,27 @@ const Match = (() => {
     const name = U.normalize(value);
     return name && !['متفرقه', 'بدون برند', 'other', 'others', 'no brand', 'generic', 'miscellaneous'].includes(name);
   }
+  function bookIdentity(source, candidate) {
+    const isBook = s => /(?:^| )(?:کتاب|رمان|book|novel)(?: |$)/.test(U.normalize(s));
+    if (!isBook(source) || !isBook(candidate)) return null;
+    const digital = /(?:^| )(?:pdf|ebook|e book|صوتی|الکترونیکی|پی دی اف)(?: |$)/;
+    const a = U.normalize(source), b = U.normalize(candidate);
+    if (digital.test(a) !== digital.test(b) || /(?:^| )(?:پک|مجموعه|بسته|pack|bundle)(?: |$)/.test(b) && !/(?:پک|مجموعه|بسته|pack|bundle)/.test(a))
+      return { conflict: true };
+    const split = text => {
+      const clean = text.replace(/^(?:(?:کتاب|رمان|book|novel) )+/, '');
+      const parts = clean.split(/ (?:اثر|نوشته|نویسنده|تالیف|تألیف|نشر|انتشارات|author|publisher|by) /);
+      return { title: parts[0].trim(), rest: parts.slice(1).join(' ').trim() };
+    };
+    const x = split(a), y = split(b);
+    const author = a.match(/ (?:اثر|نوشته|نویسنده|author|by) (.+?)(?= (?:نشر|انتشارات|publisher) |$)/)?.[1];
+    const otherAuthor = b.match(/ (?:اثر|نوشته|نویسنده|author|by) (.+?)(?= (?:نشر|انتشارات|publisher) |$)/)?.[1];
+    const publisher = a.match(/ (?:نشر|انتشارات|publisher) (.+)$/)?.[1];
+    const otherPublisher = b.match(/ (?:نشر|انتشارات|publisher) (.+)$/)?.[1];
+    if (author && otherAuthor && author !== otherAuthor || publisher && otherPublisher && publisher !== otherPublisher) return { conflict: true };
+    const trimAuthor = title => author && title.endsWith(' ' + author) ? title.slice(0, -author.length - 1) : title;
+    return { matched: !!x.title && trimAuthor(x.title) === trimAuthor(y.title), conflict: false };
+  }
   function brandMismatch(brandAliases, candidate, strict) {
     const aliases = [...new Set((Array.isArray(brandAliases) ? brandAliases : [brandAliases]).filter(usableBrand).map(U.normalize).filter(x => x.length >= 2))];
     const expected = [...new Set(aliases.flatMap(brandFamilies))];
@@ -949,6 +1019,11 @@ const Match = (() => {
       const rx = new RegExp('(\\d+(?:\\.\\d+)?)(?:' + re.source + ')', 'g'); let m;
       while ((m = rx.exec(t))) (out[u] ||= new Set()).add(Number(m[1]));
     }
+    // Grocery sellers commonly abbreviate millilitres as «میل».
+    for (const m of U.normalize(raw).matchAll(/(?:^|\s)(\d+(?:\.\d+)?)\s*میل(?=\s|$)/g))
+      (out.ml ||= new Set()).add(Number(m[1]));
+    for (const m of U.normalize(raw).matchAll(/(?:^|\s)(\d+(?:\.\d+)?)\s*(?:گرمی|گرم)(?=\s|$)/g))
+      (out.g ||= new Set()).add(Number(m[1]));
     const spf = /\bspf\s*(\d+(?:\.\d+)?)/gi; let match;
     while ((match = spf.exec(t))) (out.spf ||= new Set()).add(Number(match[1]));
     for (const match of U.digits(raw).matchAll(/(?<![a-z0-9])\d+(?:[./٫]\d+)?\s*(?:لیتر(?:ی)?|lit(?:er|re)s?|l)(?![a-zآ-ی])/gi)) {
@@ -1057,7 +1132,18 @@ const Match = (() => {
     if (identity) return identity;
     const typeConflict = productTypeMismatch(src, cand, strict);
     if (typeConflict) return typeConflict;
-    const brandConflict = brandMismatch(brandAliases, cand, strict);
+    const book = strict ? bookIdentity(src, cand) : null;
+    if (book?.conflict || book && !book.matched) return { ok: false, score: 0, level: 'low', flags: ['book-mismatch'], reasons: ['نسخه یا عنوان کتاب متفاوت است'] };
+    const publisherAlias = (Array.isArray(brandAliases) ? brandAliases : [brandAliases]).find(x => /^(?:نشر|انتشارات) /.test(U.normalize(x)));
+    const candidatePublisher = U.normalize(cand).match(/ (?:نشر|انتشارات) (.+)$/)?.[1];
+    if (book?.matched && publisherAlias && candidatePublisher &&
+      U.normalize(publisherAlias).replace(/^(?:نشر|انتشارات) /, '') !== candidatePublisher)
+      return { ok: false, score: 0, level: 'low', flags: ['book-mismatch'], reasons: ['ناشر کتاب متفاوت است'] };
+    const inferredBrands = [...(Array.isArray(brandAliases) ? brandAliases : [brandAliases]), ...brandFamilies(src)];
+    // A missing publisher in a title is unverified. An explicitly different publisher is rejected above.
+    const brandConflict = book?.matched
+      ? brandMismatch(inferredBrands.filter(x => !/^(?:نشر|انتشارات) /.test(U.normalize(x))), cand, strict)
+      : brandMismatch(inferredBrands, cand, strict);
     if (brandConflict) return brandConflict;
     const mismatch = () => {
       if (codes.length && (strict ? missing.length > 0 : found.length === 0))
@@ -1074,7 +1160,7 @@ const Match = (() => {
       return { ok: false, score: 0, level: 'low', flags: ['spec-unverified'], reasons: ['مشخصهٔ ' + missingIdentitySpecs.map(unit => SPEC_LABELS[unit] || unit).join('، ') + ' در نتیجه مشخص نیست'] };
     if (variantCheck.status === 'mismatch')
       return { ok: false, score: 0, level: 'low', reasons: ['رنگ نتیجه با رنگ انتخاب‌شدهٔ صفحه متفاوت است'], flags: ['variant-mismatch'] };
-    if (!(strict ? cov >= 0.5 : base)) return { ok: false, score: cov * 0.4, level: 'low', reasons: ['عدم تطبیق پایه (نام/توکن‌ها)'], flags: ['base-mismatch'] };
+    if (!(strict ? cov >= 0.5 || book?.matched : base)) return { ok: false, score: cov * 0.4, level: 'low', reasons: ['عدم تطبیق پایه (نام/توکن‌ها)'], flags: ['base-mismatch'] };
     if (conflict) return conflict;
     const sharedBrand = brandFamilies(src).some(id => brandFamilies(cand).includes(id));
     if (strict && codes.some(code => /^\d{3}$|^[a-z]\d{2}$/i.test(code)) && cov < (sharedBrand ? 0.65 : 0.8))
@@ -1086,7 +1172,7 @@ const Match = (() => {
     // sunflower seeds scoring 0.56) showed this matters, so no-code matches need a much higher bar to be accepted.
     if (!codes.length) {
       flags.push('no-model-code');
-      if (cov < 0.9 || precision < 0.85) return { ok: false, score: titleFit * 0.4, level: 'low', reasons: ['بدون کد مدل/ظرفیت، شباهت دوطرفهٔ عنوان برای نمایش قیمت کافی نیست'], flags: ['no-model-code', 'low-coverage'] };
+      if (!book?.matched && (cov < 0.9 || precision < 0.85)) return { ok: false, score: titleFit * 0.4, level: 'low', reasons: ['بدون کد مدل/ظرفیت، شباهت دوطرفهٔ عنوان برای نمایش قیمت کافی نیست'], flags: ['no-model-code', 'low-coverage'] };
       reasons.push('کد مدل لاتین برای تأیید وجود ندارد؛ فقط بر اساس پوشش کلمات نام (' + Math.round(cov * 100) + '٪) پذیرفته شد');
     }
     if (variantCheck.status === 'unknown') {
@@ -1094,7 +1180,7 @@ const Match = (() => {
       reasons.push('رنگ انتخاب‌شدهٔ صفحه در عنوان نتیجه مشخص نشده است');
     }
     // A title-only match is useful but cannot carry the same evidence as an explicit model code.
-    let score = codes.length ? 0.45 * titleFit + 0.55 * model : Math.min(0.72, titleFit * 0.72);
+    let score = codes.length ? 0.45 * titleFit + 0.55 * model : book?.matched ? 0.72 : Math.min(0.72, titleFit * 0.72);
     if (codes.length && cov < 0.75) { flags.push('low-coverage'); reasons.push('پوشش کلمات نام ' + Math.round(cov * 100) + '٪'); }
     const level = score >= 0.9 ? 'high' : score >= 0.65 ? 'medium' : 'low';
     if (level === 'low') flags.push('suspicious');
@@ -1113,9 +1199,9 @@ const Sources = (() => {
   const saveTorobCooldown = until => typeof Store !== 'undefined' && Store.setTorobCooldown ? Store.setTorobCooldown(until) : Promise.resolve();
   const DK_REF = 'https://www.digikala.com/';
   const SEARCH_QUERY_NOISE = new Set(['مخصوص', 'مدل', 'قیمت', 'خرید', 'ارزان', 'ارزانترین', 'اورجینال', 'اصل', 'مناسب', 'و', 'با', 'از', 'برای', 'در', 'به']);
-  const TOROB_FREE_SEARCH_PRODUCT_LIMIT = 10;
-  const TOROB_FREE_SEARCH_BATCH_SIZE = 4;
-  const TOROB_PRODUCT_RECORD_LIMIT = 6;
+  const TOROB_FREE_SEARCH_PRODUCT_LIMIT = 2;
+  const TOROB_PRODUCT_RECORD_LIMIT = 2;
+  const TOROB_OFFER_LIMIT = 5;
   // Torob appends VAR-* catalog identifiers to some titles. These identify
   // Torob records, not shopper-facing models or variants, so ignore them in
   // matching, deduplication, and the visible candidate title.
@@ -1201,9 +1287,11 @@ const Sources = (() => {
       const brandCodeQuery = searchableBrand && codeQuery ? `${String(searchableBrand).trim()} ${codeQuery}` : '';
       const liters = Match.specs(prod.title).l;
       const capacityQuery = liters?.size === 1 && prefix ? `${prefix} ${[...liters][0]} لیتر` : '';
+      const compactTitle = U.normalize(core).replace(/ (?:مناسب انواع پوست|ظرفیت|حجم|وزن|مخصوص|اصل) /g, ' ')
+        .replace(/\s+/g, ' ').trim();
       const candidates = codes.length
         ? [brandCodeQuery, focused, ...(brandCodeQuery ? [] : [codeQuery]), core, shortEnglish]
-        : [core, capacityQuery, searchTokens(core).slice(0, 5).join(' '), shortEnglish];
+        : [compactTitle, core, capacityQuery, searchTokens(core).slice(0, 5).join(' '), shortEnglish];
       const distinct = new Map();
       for (const candidate of candidates) {
         const key = U.normalize(candidate);
@@ -1212,6 +1300,22 @@ const Sources = (() => {
       return [...distinct.values()].slice(0, 4);
     },
     candidateTitle,
+    productUrl(row, query = '') {
+      // Torob's random_key is the product-page UUID. Do not treat arbitrary
+      // merchant URLs as a Torob product page.
+      for (const raw of [row?.web_client_absolute_url, row?.product_url]) {
+        if (typeof raw !== 'string' || !raw) continue;
+        try {
+          const url = new URL(raw, 'https://torob.com/');
+          if (url.protocol === 'https:' && ['torob.com', 'www.torob.com'].includes(url.hostname) &&
+            /^\/p\/[^/]+(?:\/|$)/.test(url.pathname)) return url.href;
+        } catch {}
+      }
+      const key = String(row?.random_key || '');
+      if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(key))
+        return 'https://torob.com/p/' + key + '/';
+      return 'https://torob.com/search/?query=' + encodeURIComponent(query || candidateTitle(row));
+    },
     candidateProfile(r) {
       const title = torob.candidateTitle(r);
       const normalized = U.normalize(title), codes = Match.modelCodes(title);
@@ -1338,14 +1442,17 @@ const Sources = (() => {
       const res = await Net.json('https://api.torob.com/v4/base-product/sellers/?' + params, { referer: TOROB_REF, timeout: 15000, anonymous: true });
       const list = res?.results || res?.products_info?.result || [], ts = Date.now();
       const excludedOffer = s => [s.page_url, s.redirect_url, s.product_url, s.url].filter(Boolean).some(isExcludedTorobSellerPage);
-      const sellerTitle = s => String(s.name1 || s.product_name || s.title || '').trim();
+      const sellerTitle = s => [s.name1 || s.product_name || s.title || '', s.name2 || ''].filter(Boolean).join(' ').trim();
       const conflictingTitle = s => {
         const title = sellerTitle(s);
         if (!title) return false;
         const references = freeSearch ? [baseTitle] : [prod.title, baseTitle];
         return references.some(reference => {
           const model = Match.modelCodeMatch(reference, title);
+          const expectedBrands = Match.brandFamilies(reference), actualBrands = Match.brandFamilies(title);
           return Match.specCompatibility(reference, title).conflicts.length > 0
+            || (expectedBrands.length > 0 && actualBrands.length > 0 && !actualBrands.some(b => expectedBrands.includes(b)))
+            || (!freeSearch && Match.variantCompatibility(prod.variantTitle || prod.color || '', title).status === 'mismatch')
             || (Match.modelCodes(title).length > 0 && model.codes.length > 0 && model.found.length === 0)
             || !!Match.identityConflict(reference, title, { strict: false });
         });
@@ -1378,9 +1485,9 @@ const Sources = (() => {
       for (const o of raw) { const k = o.sellerKey || o.seller; dup[k] = (dup[k] || 0) + 1; const cur = byS.get(k); if (!cur || o.price < cur.price) byS.set(k, o); }
       const offers = [...byS.values()].map(o => { const k = o.sellerKey || o.seller; if (dup[k] > 1) o.flags = [...o.flags, 'dedup:' + dup[k]]; return o; });
       Log.info('torob', `${raw.length} فروشنده → ${offers.length} پس از حذف تکراری`);
-      return offers;
+      return offers.sort((a, b) => a.price - b.price).slice(0, TOROB_OFFER_LIMIT);
     },
-    async fetch(prod, { query, pickKey, freeSearch = false } = {}) {
+    async fetch(prod, { query, pickKey, freeSearch = false, onProgress, isCurrent } = {}) {
       const tried = [], nearMiss = new Map(), rejected = new Set(), byKey = new Map();
       const qs = torob.queries(prod, query);
       const cooldownUntil = await getTorobCooldown();
@@ -1391,20 +1498,31 @@ const Sources = (() => {
         throw error;
       }
       const responses = [];
-      const primaryCodes = Match.modelCodes(prod.title);
-      const hasSpecificCode = primaryCodes.some(code => /[a-z]/.test(code) && code.length >= 4);
+      const savedVerdict = row => {
+        if (freeSearch || !prod.key || typeof Store === 'undefined' || !Store.matchFeedbackFor) return '';
+        const productKey = String(prod.key) + '|variant|' + String(prod.variantId || '');
+        return Store.matchFeedbackFor(productKey, { sourceId: 'torob', candidateId: row.random_key, matchTitle: torob.candidateTitle(row) })?.verdict || '';
+      };
+      const pace = async () => {
+        if (onProgress) await U.sleep(2200);
+        if (isCurrent && !isCurrent()) throw new Error('جست‌وجو تغییر کرد');
+      };
       for (let index = 0; index < qs.length; index++) {
+        if (index) await pace();
+        onProgress?.('جست‌وجوی ترب · عبارت ' + U.toFa(index + 1) + ' از ' + U.toFa(qs.length));
         const q = qs[index];
         try {
           const res = await torob.search(q);
           responses.push({ q, index, res });
-          // Avoid redundant searches when a full, unambiguous model already matched.
-          if (!freeSearch && hasSpecificCode && res.results.some(row => {
-            if (!row?.random_key || row.is_adv || !(Number(row.price) > 0)) return false;
-            const verdict = torob.evalCand(prod, row);
-            return verdict.ok && verdict.level === 'high' && !verdict.flags.includes('variant-unverified');
-          })) break;
           if (freeSearch && res.results.some(row => row?.random_key && Number(row.price) > 0 && !row.is_adv && freeSearchMatch(query, torob.candidateTitle(row)).ok)) break;
+          // A verified, high-scoring match is enough for the normal comparison.
+          // Search remaining phrases only if no such match exists, or if the
+          // selected record later has no usable sellers.
+          if (!freeSearch && !pickKey && res.results.some(row => {
+            if (!row?.random_key || !row.name1 || row.is_adv || !(Number(row.price) > 0) || savedVerdict(row) === 'wrong') return false;
+            const ev = torob.evalCand(prod, row);
+            return ev.ok && ev.level === 'high' && !ev.flags.includes('variant-unverified');
+          })) break;
         }
         catch (error) {
           responses.push({ q, index, error });
@@ -1416,15 +1534,12 @@ const Sources = (() => {
           }
         }
       }
+      const blockedSearch = responses.find(item => item.error?.status === 490 || item.error?.torobCooldown);
+      if (blockedSearch) throw blockedSearch.error;
       const rank = { high: 0, medium: 1, low: 2 };
       const variantRank = candidate => candidate.ev.flags.includes('variant-unverified') ? 1 : 0;
       const feedbackRank = candidate => candidate.feedback === 'correct' ? 0 : candidate.feedback === 'wrong' ? 2 : 1;
       const compareCandidates = (a, b) => feedbackRank(a) - feedbackRank(b) || variantRank(a) - variantRank(b) || rank[a.ev.level] - rank[b.ev.level] || b.ev.score - a.ev.score || a.queryIndex - b.queryIndex || Number(a.r.price) - Number(b.r.price);
-      const savedVerdict = row => {
-        if (freeSearch || !prod.key || typeof Store === 'undefined' || !Store.matchFeedbackFor) return '';
-        const productKey = String(prod.key) + '|variant|' + String(prod.variantId || '');
-        return Store.matchFeedbackFor(productKey, { sourceId: 'torob', candidateId: row.random_key, matchTitle: torob.candidateTitle(row) })?.verdict || '';
-      };
       let firstError = null, successfulSearches = 0;
       for (const item of responses) {
         tried.push(item.q);
@@ -1467,61 +1582,94 @@ const Sources = (() => {
       const misses = [...nearMiss.values()].slice(0, 3);
       if (!ok.length) return { status: 'no-match', offers: [], note: freeSearch ? `در ترب نتیجه‌ای برای «${query}» پیدا نشد` : 'محصول مطابقی در ترب با اطمینان کافی پیدا نشد (' + tried.length + ' جست‌وجو)', nearMiss: freeSearch ? [] : misses, rejected: rejected.size, tried, candidates: [], query: tried[0] || '' };
       if (freeSearch) {
-        // A free-text search can describe several products. Fetch seller lists for
-        // a small set of distinct, relevant Torob results instead of comparing
-        // only the first result with the product open in the browser.
-        const selected = ok.slice(0, TOROB_FREE_SEARCH_PRODUCT_LIMIT), groups = [];
-        let successfulSellerLookups = 0, failedSellerLookups = 0, firstSellerError = null;
-        for (let i = 0; i < selected.length; i += TOROB_FREE_SEARCH_BATCH_SIZE) {
-          const batch = selected.slice(i, i + TOROB_FREE_SEARCH_BATCH_SIZE);
-          const results = await Promise.allSettled(batch.map(candidate => torob.sellers(prod, candidate.r, candidate.ev, candidate.searchId, { freeSearch: true })));
-          for (const result of results) {
-            if (result.status === 'fulfilled') { successfulSellerLookups++; groups.push(result.value); }
-            else {
-              failedSellerLookups++;
-              const error = result.reason instanceof Error ? result.reason : new Error(String(result.reason || 'خطای نامشخص'));
-              firstSellerError ||= error;
-              Log.warn('torob', 'دریافت فهرست فروشندگان یک نتیجه ناموفق بود: ' + error.message);
+        // Look up one product's sellers. Try a second relevant product only
+        // when the first has no usable sellers or its lookup fails.
+        const selected = ok.slice(0, TOROB_FREE_SEARCH_PRODUCT_LIMIT);
+        let lastError = null, lookedUp = 0;
+        for (const candidate of selected) {
+          if (lookedUp) await pace();
+          lookedUp++;
+          onProgress?.('بررسی فروشندگان ترب · ' + U.toFa(lookedUp) + ' از ' + U.toFa(selected.length));
+          try {
+            const offers = (await torob.sellers(prod, candidate.r, candidate.ev, candidate.searchId, { freeSearch: true }))
+              .sort((a, b) => a.price - b.price).slice(0, TOROB_OFFER_LIMIT);
+            if (offers.length) {
+              onProgress?.('فروشندگان ترب', offers);
+              return { status: 'ok', offers, note: torob.candidateTitle(candidate.r), nearMiss: [], rejected: rejected.size,
+                tried, candidates: [], chosenKey: candidate.r.random_key, query: candidate.q, productUrl: torob.productUrl(candidate.r, query) };
+            }
+          } catch (reason) {
+            lastError = reason;
+            if (reason.status === 490 || reason.torobCooldown) {
+              await saveTorobCooldown(Date.now() + Math.max(TOROB_HTTP_490_COOLDOWN_MS, reason.retryAfterMs || 0));
+              break;
+            }
+            Log.warn('torob', 'دریافت فهرست فروشندگان ناموفق بود: ' + reason.message);
+          }
+        }
+        if (lastError) throw lastError;
+        return { status: 'empty', offers: [], note: 'فروشنده‌ای برای نتیجهٔ منتخب پیدا نشد', nearMiss: [], rejected: rejected.size,
+          tried, candidates: [], chosenKey: '', query, productUrl: torob.productUrl(selected[0].r, query) };
+      }
+      let pick = (pickKey && ok.find(x => x.r.random_key === pickKey)) || ok[0];
+      const selectedGroup = productGroups.find(group => group.some(candidate => candidate.r.random_key === pick.r.random_key)) || [pick];
+      const alternates = pickKey ? [] : selectedGroup.filter(candidate => candidate !== pick && candidate.feedback !== 'wrong');
+      const strong = candidate => candidate.ev.level === 'high' && !candidate.ev.flags.includes('variant-unverified');
+      let offers = [], sellerError = null, attempts = 0, current = pick;
+      while (current && attempts < TOROB_PRODUCT_RECORD_LIMIT) {
+        if (attempts) await pace();
+        const label = 'بررسی فروشندگان ترب · ' + U.toFa(attempts + 1) + ' از ' + U.toFa(TOROB_PRODUCT_RECORD_LIMIT);
+        onProgress?.(label);
+        attempts++;
+        try {
+          const value = await torob.sellers(prod, current.r, current.ev, current.searchId);
+          if (value.length) {
+            if (!offers.length || strong(current)) { offers = [...value].sort((a, b) => a.price - b.price).slice(0, TOROB_OFFER_LIMIT); pick = current; }
+            onProgress?.(label, offers);
+            if (strong(current) || !alternates.some(strong)) break;
+          }
+        } catch (reason) {
+          sellerError = reason;
+          if (reason.status === 490 || reason.torobCooldown) {
+            await saveTorobCooldown(Date.now() + Math.max(TOROB_HTTP_490_COOLDOWN_MS, reason.retryAfterMs || 0));
+            break;
+          }
+        }
+        if (attempts >= TOROB_PRODUCT_RECORD_LIMIT) break;
+        // A second record is useful only for an empty/failed result or when
+        // it has stronger identity evidence. Never combine different variants.
+        current = offers.length ? alternates.find(strong) : alternates[0];
+        if (!current && !offers.length && !pickKey) {
+          // The first strong search may have stopped the search ladder early.
+          // Try remaining phrases only to find the same product's fallback.
+          for (let index = responses.length; index < qs.length && !current; index++) {
+            await pace();
+            const q = qs[index];
+            onProgress?.('جست‌وجوی ترب · عبارت ' + U.toFa(index + 1) + ' از ' + U.toFa(qs.length));
+            tried.push(q);
+            try {
+              const res = await torob.search(q);
+              current = res.results.filter(row => row?.random_key && row.random_key !== pick.r.random_key && row.name1 &&
+                !row.is_adv && Number(row.price) > 0 && torob.sameCandidateProduct(pick.r, row) && savedVerdict(row) !== 'wrong')
+                .map(row => ({ r: row, ev: torob.evalCand(prod, row), searchId: res.searchId, q, feedback: savedVerdict(row) }))
+                .filter(candidate => candidate.ev.ok && candidate.ev.level !== 'low')
+                .sort(compareCandidates)[0];
+              if (current) { ok.push(current); alternates.push(current); }
+            } catch (reason) {
+              if (reason.status === 490 || reason.torobCooldown) {
+                sellerError = reason;
+                await saveTorobCooldown(Date.now() + Math.max(TOROB_HTTP_490_COOLDOWN_MS, reason.retryAfterMs || 0));
+                break;
+              }
             }
           }
         }
-        if (!successfulSellerLookups && firstSellerError) throw firstSellerError;
-        const unique = new Map();
-        for (const offer of groups.flat()) {
-          const key = `${offer.sellerKey || offer.seller}|${offer.price}|${offer.sellerUrl}|${U.normalize(offer.matchTitle)}`;
-          if (!unique.has(key)) unique.set(key, offer);
-        }
-        const offers = [...unique.values()];
-        const note = `${U.toFa(selected.length)} محصول مرتبط با «${query}» در ترب بررسی شد${failedSellerLookups ? `؛ دریافت قیمت ${U.toFa(failedSellerLookups)} مورد ناموفق بود` : ''}`;
-        return { status: offers.length ? 'ok' : 'empty', offers, note, nearMiss: [], rejected: rejected.size, tried, candidates: [], chosenKey: '', query };
       }
-      const pick = (pickKey && ok.find(x => x.r.random_key === pickKey)) || ok[0], base = pick.r;
-      const selectedGroup = productGroups.find(group => group.some(candidate => candidate.r.random_key === pick.r.random_key)) || [pick];
-      const baseTitle = torob.candidateTitle(base);
+      if (!offers.length && sellerError) throw sellerError;
+      const base = pick.r, baseTitle = torob.candidateTitle(base);
       Log.info('torob', `محصول انتخاب‌شده: ${baseTitle} [${pick.ev.level} ${pick.ev.score}]`);
-      const records = selectedGroup.filter(candidate => pick.feedback === 'wrong' || candidate.feedback !== 'wrong').slice(0, TOROB_PRODUCT_RECORD_LIMIT);
-      if (selectedGroup.length > 1) Log.info('torob', `${U.toFa(selectedGroup.length)} رکورد هم‌محصول؛ بررسی ${U.toFa(records.length)} رکورد فروش`);
-      if (selectedGroup.length > records.length) Log.warn('torob', `برای جلوگیری از درخواست زیاد، ${U.toFa(selectedGroup.length - records.length)} رکورد هم‌محصول بررسی نشد`);
-      const sellerResults = await Promise.allSettled(records.map(candidate => torob.sellers(prod, candidate.r, candidate.ev, candidate.searchId)));
-      const sellerErrors = sellerResults.filter(result => result.status === 'rejected');
-      const successfulSellerResults = sellerResults.filter(result => result.status === 'fulfilled').map(result => result.value);
-      if (!successfulSellerResults.length && sellerErrors.length) throw sellerErrors[0].reason;
-      if (sellerErrors.length) Log.warn('torob', `دریافت فهرست فروش ${U.toFa(sellerErrors.length)} رکورد هم‌محصول ناموفق بود`);
-      const bySeller = new Map(), sellerCopies = new Map();
-      for (const offer of successfulSellerResults.flat()) {
-        const key = offer.sellerKey || offer.seller;
-        const prior = bySeller.get(key);
-        const duplicateFlag = offer.flags.find(flag => /^dedup:\d+$/.test(flag));
-        sellerCopies.set(key, (sellerCopies.get(key) || 0) + (duplicateFlag ? Number(duplicateFlag.slice(6)) : 1));
-        if (!prior || offer.price < prior.price) bySeller.set(key, offer);
-      }
-      const offers = [...bySeller.values()].map(offer => {
-        const key = offer.sellerKey || offer.seller, count = sellerCopies.get(key) || 1;
-        if (count <= 1) return offer;
-        return { ...offer, flags: [...offer.flags.filter(flag => !/^dedup:\d+$/.test(flag)), 'dedup:' + count] };
-      });
       const candidates = ok.slice(0, 6).map(x => ({ key: x.r.random_key, title: torob.candidateTitle(x.r), price: Number(x.r.price), level: x.ev.level }));
-      return { status: offers.length ? 'ok' : 'empty', offers, note: baseTitle, nearMiss: misses, rejected: rejected.size, tried, candidates, chosenKey: base.random_key, query: pick.q };
+      return { status: offers.length ? 'ok' : 'empty', offers, note: baseTitle, nearMiss: misses, rejected: rejected.size, tried, candidates, chosenKey: base.random_key, query: pick.q, productUrl: torob.productUrl(base, pick.q) };
     }
   };
 
@@ -2557,10 +2705,20 @@ const App = (() => {
     emit();
     await Promise.all(Object.keys(reg).filter(id => reg[id].implemented && cfg[id]).map(async id => {
       try {
-        const r = await reg[id].fetch(p, { ...opts, query: freeSearch ? searchQuery : opts.query, freeSearch });
+        const isCurrent = () => generation === state.compareGeneration;
+        const onProgress = (label, offers) => {
+          if (!isCurrent()) return;
+          state.sources[id].progress = label;
+          if (offers) {
+            state.sources[id].count = offers.length;
+            state.offers = state.offers.filter(o => o.sourceId !== id).concat(offers);
+          }
+          emit();
+        };
+        const r = await reg[id].fetch(p, { ...opts, onProgress, isCurrent, query: freeSearch ? searchQuery : opts.query, freeSearch });
         if (generation !== state.compareGeneration) return;
-        state.sources[id] = { status: r.status === 'no-match' && r.rejected === 0 && !r.nearMiss?.length ? 'empty' : r.status, count: r.offers.length, note: r.note || '', error: r.error || '', nearMiss: r.nearMiss || [], candidates: r.candidates || [], chosenKey: r.chosenKey || '', query: r.query || '', tried: r.tried || [], ts: Date.now() };
-        state.offers.push(...r.offers);
+        state.sources[id] = { status: r.status === 'no-match' && r.rejected === 0 && !r.nearMiss?.length ? 'empty' : r.status, count: r.offers.length, note: r.note || '', error: r.error || '', nearMiss: r.nearMiss || [], candidates: r.candidates || [], chosenKey: r.chosenKey || '', query: r.query || '', productUrl: r.productUrl || '', tried: r.tried || [], ts: Date.now() };
+        state.offers = state.offers.filter(o => o.sourceId !== id).concat(r.offers);
       } catch (e) { if (generation !== state.compareGeneration) return; state.sources[id] = { status: 'error', count: 0, error: e.message, ts: Date.now() }; Log.error(id, e.message); }
       emit();
     }));
@@ -2609,7 +2767,7 @@ const App = (() => {
       const r = await Sources.torob.fetch(p, { query: st.query, pickKey: key });
       if (generation !== state.compareGeneration) { finishInvalidatedCompare(generation); return; }
       state.offers = state.offers.filter(o => o.sourceId !== 'torob').concat(r.offers);
-      state.sources.torob = { ...st, status: r.status, count: r.offers.length, note: r.note, candidates: r.candidates, chosenKey: r.chosenKey || key, ts: Date.now(), error: '' };
+      state.sources.torob = { ...st, status: r.status, count: r.offers.length, note: r.note, candidates: r.candidates, chosenKey: r.chosenKey || key, productUrl: r.productUrl || '', ts: Date.now(), error: '' };
     } catch (e) {
       if (generation !== state.compareGeneration) { finishInvalidatedCompare(generation); return; }
       state.sources.torob = { ...st, status: 'error', error: e.message }; Log.error('torob', e.message);
@@ -2747,7 +2905,7 @@ const Exporter = (() => {
     for (const x of (p?.local || [])) rows.push([key, p?.title || '', new Date(x.t).toISOString(), x.p, 'local', x.src || 'local']);
     return rows.map(r => r.map(q).join(',')).join('\n');
   }
-  const jsonAll = extra => JSON.stringify({ app: 'تخفیف‌سنج 15.2.75', exportedAt: new Date().toISOString(), db: Store.get(), ...extra }, null, 2);
+  const jsonAll = extra => JSON.stringify({ app: 'تخفیف‌سنج 15.2.78', exportedAt: new Date().toISOString(), db: Store.get(), ...extra }, null, 2);
   function matchFeedbackJson() {
     const seen = new Set(), samples = (Array.isArray(Store.get().matchFeedback) ? Store.get().matchFeedback : [])
       .filter(item => item && (item.verdict === 'correct' || item.verdict === 'wrong'))
@@ -2947,6 +3105,10 @@ details.card summary{cursor:pointer;list-style:none}details.card summary::-webki
 .manual-search input[type=text]{flex:1;min-width:0;height:36px;padding:5px 9px;border:0;background:transparent;box-shadow:none}
 .manual-search .btn{width:38px;height:38px;padding:0;flex:0 0 38px}
 .page-compare-card{margin-top:10px}.page-compare-card>summary{display:flex;align-items:center;justify-content:space-between;gap:8px;font-weight:700}.page-compare-card>summary::after{content:"";width:8px;height:8px;flex:0 0 8px;border-inline-end:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(45deg);transition:transform .18s ease}.page-compare-card[open]>summary::after{transform:rotate(225deg)}.page-compare-summary{display:flex;align-items:center;gap:7px;min-width:0}.page-compare-body{padding-top:9px}.page-compare-actions{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}.page-compare-products{display:grid;gap:7px;max-height:190px;overflow:auto;margin:8px 0}.page-product-choice{display:grid;grid-template-columns:20px minmax(0,1fr);align-items:center;gap:8px;min-height:46px;padding:7px 9px;border:1px solid var(--line);border-radius:10px;background:var(--panel)}.page-product-choice input{width:17px;height:17px;accent-color:var(--acc);margin:0}.page-product-choice-copy{display:grid;gap:3px;min-width:0}.page-product-choice-copy b{font-size:11px;line-height:1.45;overflow-wrap:anywhere}.page-product-choice-copy small{display:flex;align-items:center;gap:5px;color:var(--mut);font-size:10px;flex-wrap:wrap}.page-product-choice-copy small .brand-logo{width:13px;height:13px;object-fit:contain}.page-compare-error{color:var(--mut);font-size:11px;line-height:1.5;margin:7px 0}.page-comparison-wrap{max-width:100%;overflow:auto;overscroll-behavior:contain;border:1px solid var(--line);border-radius:10px}.page-comparison-table{width:100%;min-width:430px;border-collapse:collapse;font-size:11px}.page-comparison-table th,.page-comparison-table td{padding:8px 7px;text-align:right;vertical-align:top;border-bottom:1px solid var(--line);min-width:84px;max-width:170px;overflow-wrap:anywhere}.page-comparison-table th:first-child,.page-comparison-table td:first-child{position:sticky;right:0;z-index:1;background:var(--card);min-width:68px;color:var(--mut)}.page-comparison-table thead th{background:var(--panel);font-weight:700}.page-comparison-table tr:last-child td{border-bottom:0}.page-comparison-table tr.compare-different td:not(:first-child){background:var(--warn-soft)}.page-comparison-table a{color:var(--ink);text-decoration:none}.page-comparison-table a:hover{text-decoration:underline}.page-compare-note{margin:7px 1px 0;color:var(--mut);font-size:10px;line-height:1.5}
+.search-progress{display:flex;align-items:center;gap:8px;margin:6px 0 10px;color:var(--ink);font-size:11px}
+.search-progress::before{content:"";width:12px;height:12px;border:2px solid var(--line);border-top-color:var(--accent,#efc457);border-radius:50%;animation:search-spin 1s linear infinite}
+@keyframes search-spin{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.search-progress::before{animation:none}}
 .source-row{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}
 .source-chip{all:unset;box-sizing:border-box;display:inline-flex;align-items:center;gap:5px;padding:3px 8px;border-radius:999px;border:1px solid var(--line);color:var(--mut);font-size:10.5px;line-height:1.4;cursor:pointer;transition:color .16s ease,border-color .16s ease,background-color .16s ease,opacity .16s ease}
 .source-chip .icon{width:14px;height:14px}
@@ -3319,6 +3481,10 @@ svg text{font-family:inherit}
     h += `<div class="compare-actions"><button class="btn primary-action" data-act="compare" ${S.running ? 'disabled' : ''}>${icon('search')}<span>${S.running ? 'در حال جست‌وجو…' : 'مقایسهٔ قیمت‌ها'}</span></button><button class="btn sec icon-btn icon-only" data-act="reread" title="بازخوانی محصول" aria-label="بازخوانی محصول">${icon('refresh')}</button><button class="btn sec icon-btn icon-only" data-act="manual" title="ثبت قیمت دستی" aria-label="ثبت قیمت دستی">${icon('wallet')}</button></div>`;
     h += `<div class="manual-search"><input type="text" id="q" aria-label="جست‌وجوی آزاد یا پیوند صفحهٔ محصول" placeholder="نام کالا یا پیوند صفحهٔ محصول را وارد کنید" value="${U.esc(S.manualQuery || '')}"><button class="btn sec icon-btn" data-act="manualSearch" title="جست‌وجو یا افزودن پیوند محصول" aria-label="جست‌وجو یا افزودن پیوند محصول">${icon('search')}</button></div>`;
     h += pageComparisonPanel();
+    if (S.running) {
+      const current = srcs.torob?.progress || 'در حال بررسی فروشگاه‌ها';
+      h += '<div class="search-progress" role="status">' + U.esc(current) + ' · ' + U.toFa(S.offers.length) + ' پیشنهاد تا این لحظه</div>';
+    }
     const chips = Object.keys(Sources.registry).map(id => {
       const r = Sources.registry[id], st = srcs[id] || { status: Store.get().settings.sources[id] && r.implemented ? 'idle' : (r.implemented ? 'off' : 'unavailable') };
       const [lbl, cl] = STATUS[st.status] || ['آماده', ''];
@@ -3328,6 +3494,7 @@ svg text{font-family:inherit}
     }).join('');
     h += `<div class="source-row" role="group" aria-label="وضعیت و فیلتر فروشگاه‌ها">${chips}${sourceFilter ? `<button type="button" class="source-filter-reset" data-act="resetSourceFilter" title="نمایش همهٔ فروشگاه‌ها">${iconText('refresh', 'همه')}</button>` : ''}</div>`;
     const showTorob = !sourceFilter || sourceFilter.has('torob'), tr = srcs.torob;
+    if (showTorob && tr?.productUrl) h += `<div class="btns"><a class="btn sec icon-btn" href="${U.esc(tr.productUrl)}" target="_blank" rel="noopener noreferrer">${iconText('link', tr.productUrl.includes('/search/') ? 'جست‌وجوی محصول در ترب' : 'مشاهدهٔ همهٔ فروشندگان در ترب')}</a></div>`;
     if (showTorob && !S.freeSearch && tr && tr.candidates && tr.candidates.length > 1) h += `<div class="card"><div class="muted" style="margin-bottom:4px">محصول تطبیق‌یافته در ترب — اگر رنگ/مدل دیگری مدنظر است تغییر دهید</div><select data-sel="cand" style="width:100%">${tr.candidates.map(c => `<option value="${U.esc(c.key)}" ${c.key === tr.chosenKey ? 'selected' : ''}>${U.esc(c.title)}</option>`).join('')}</select></div>`;
     if (showTorob && tr && tr.tried && tr.tried.length > 1) h += `<div class="muted" style="margin-bottom:6px">جست‌وجوی چندمرحله‌ای: ${U.toFa(tr.tried.length)} عبارت امتحان شد؛ عبارت موفق: «${U.esc(tr.query)}»</div>`;
     const sourceErrors = Object.entries(srcs).filter(([id, st]) => (!sourceFilter || sourceFilter.has(id)) && st.error);
@@ -3344,7 +3511,7 @@ svg text{font-family:inherit}
     if (offers.length) {
       h += `<div class="row" style="margin-bottom:8px"><span class="select-shell"><select data-sel="sort" aria-label="مرتب‌سازی فروشندگان"><option value="price" ${S.sort === 'price' ? 'selected' : ''}>ارزان‌ترین</option><option value="desc" ${S.sort === 'desc' ? 'selected' : ''}>گران‌ترین</option><option value="name" ${S.sort === 'name' ? 'selected' : ''}>نام فروشنده</option></select></span><button class="btn sec icon-btn" data-act="toggleTable" title="${S.table ? 'نمای کارتی' : 'نمای جدول'}" aria-label="${S.table ? 'نمای کارتی' : 'نمای جدول'}">${icon(S.table ? 'layers' : 'compare')}</button></div>`;
       if (S.freeSearch) h += `<div class="card"><b>${icon('search', 15)} ${S.searchMode === 'related' ? 'نتایج جست‌وجوی گسترده‌تر' : `نتایج جست‌وجوی «${U.esc(S.searchQuery)}»`}</b><div class="muted" style="margin-top:5px">عنوان هر کالا در کارت خودش آمده؛ قیمت‌ها بین کالاهای متفاوت با هم مقایسه نشده‌اند.</div></div>`;
-      else if (!sourceFilter) {
+      else if (!sourceFilter && !S.running) {
         const a = App.advice();
         h += `<div class="card"><b class="${a.tone === 'good' ? 'good' : a.tone === 'warn' ? 'warn' : ''}">مشاور خرید: ${U.esc(a.headline)}</b><ul>${a.points.map(x => `<li class="${x.k === 'good' ? 'good' : x.k === 'warn' ? 'warn' : ''}">${textWithCurrency(x.text)}</li>`).join('')}</ul><div class="muted" style="margin-top:6px">${a.caveats.map(U.esc).join('<br>')}</div></div>`;
       }
@@ -4193,7 +4360,7 @@ const Main = (() => {
     };
     const run = () => { try { check(); } catch (e) { Log.error('main', e.message); } };
     setTimeout(run, 600); setInterval(run, 1500);
-    Log.info('main', 'تخفیف‌سنج 15.2.75 آماده شد');
+    Log.info('main', 'تخفیف‌سنج 15.2.78 آماده شد');
   }
   return { init };
 })();

@@ -49,13 +49,21 @@ const Main = (() => {
       const previousHref = lastHref;
       if (changed) lastHref = href;
       if (should && (changed || justMounted)) {
+        if (Ext.runtime.id && location.protocol === 'https:') {
+          setTimeout(() => {
+            if (document.hidden || location.href !== href || !Extract.looksLikeProductPage()) return;
+            const { title, price, color, id, variantId } = Extract.product(document);
+            const image = document.querySelector('meta[property="og:image"]')?.content || '';
+            if (title) Ext.runtime.sendMessage({ type: 'desktop:product', product: { title, price, color, id, variantId, image } }).catch(() => {});
+          }, 2200);
+        }
         const sameProductRoute = !!productId(previousHref) && productId(previousHref) === productId(href);
         scheduleRefresh(href, sameProductRoute ? 450 : 1200);
       } else if (!should && changed) cancelRefresh();
     };
     const run = () => { try { check(); } catch (e) { Log.error('main', e.message); } };
     setTimeout(run, 600); setInterval(run, 1500);
-    Log.info('main', 'GHAFEL PRO 15.2.75 (Extension) آماده شد' + (CreditGuard.isOk() ? '' : ' — هشدار: اعتبار سازنده تغییر کرده است'));
+    Log.info('main', 'GHAFEL PRO 15.2.78 (Extension) آماده شد' + (CreditGuard.isOk() ? '' : ' — هشدار: اعتبار سازنده تغییر کرده است'));
   };
   return { init };
 })();

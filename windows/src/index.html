@@ -1,0 +1,325 @@
+<!doctype html>
+<html dir="rtl" lang="fa">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>تخفیف‌سنج ویندوز</title>
+<style>
+:root{
+ color-scheme:light dark;
+ --bg:#f4f3ef;--surface:#fff;--raised:#fbfaf7;--ink:#252722;--muted:#64675f;
+ --line:#deded5;--accent:#f2c65c;--accent-ink:#34270b;--focus:#9d6a00;
+ --accent-soft:#fff2cd;--shadow:0 12px 32px #2923130b;--hero:#fff9e9;
+}
+@media(prefers-color-scheme:dark){
+ :root{--bg:#14171c;--surface:#20242b;--raised:#292e36;--ink:#f3f2ef;--muted:#b3b7c0;
+ --line:#363d47;--accent:#f2c65c;--accent-ink:#34270b;--focus:#ffd477;--accent-soft:#3c3320;
+ --shadow:0 12px 32px #0003;--hero:#272722}
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.8 "Segoe UI",Tahoma,sans-serif}
+button,input,select,.file,a{font:inherit;color:inherit}
+button,.file,a{cursor:pointer}
+button,.file,a.action{display:inline-flex;align-items:center;justify-content:center;gap:8px;
+ border:1px solid var(--line);border-radius:11px;background:var(--surface);padding:9px 14px;text-decoration:none}
+button:hover,.file:hover,a.action:hover{border-color:var(--focus);background:var(--raised)}
+button:focus-visible,input:focus-visible,a:focus-visible,.file:focus-within{outline:2px solid var(--focus);outline-offset:3px}
+button.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);font-weight:700}
+button.primary:hover{filter:brightness(.96)}
+svg.ico{display:inline-block;width:20px;height:20px;fill:currentColor;flex:none;vertical-align:middle}
+.ico.currency{width:17px;height:19px}
+.topbar{background:var(--surface);border-bottom:1px solid var(--line)}
+.top-inner{max-width:1160px;margin:auto;padding:14px 28px;display:flex;align-items:center;gap:20px}
+.brand{display:flex;align-items:center;gap:11px;flex-shrink:0}
+.brand img{width:48px;height:48px;object-fit:contain}
+.brand strong{display:block;font-size:21px;line-height:1.45;letter-spacing:-.4px}
+.brand small{display:block;color:var(--muted);font-size:11px;line-height:1.5}
+nav{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.main-nav{margin-inline-start:20px;gap:5px;padding:4px;background:var(--raised);border:1px solid var(--line);border-radius:15px}
+.main-nav button{background:transparent;border-color:transparent;padding:8px 13px;color:var(--muted)}
+.main-nav button.active{background:var(--surface);color:var(--ink);border-color:var(--line);box-shadow:0 2px 6px #0000000c;font-weight:650}
+.main-nav button.active .ico{color:var(--focus)}
+.top-actions{margin-inline-start:auto;display:flex;gap:7px}
+.top-actions button{width:39px;height:39px;padding:0}
+main{max-width:1160px;margin:auto;padding:34px 28px 30px}
+.hero{padding:27px 30px 29px;border:1px solid var(--line);border-radius:24px;
+ background:radial-gradient(ellipse at 5% 0%,var(--accent-soft),transparent 58%),var(--hero);box-shadow:var(--shadow)}
+.eyebrow{display:flex;align-items:center;gap:7px;color:var(--muted);font-size:12px;font-weight:600;margin-bottom:4px}
+.eyebrow .ico{color:var(--focus);width:16px;height:16px}
+h1,h2,p{margin:0}
+h1{font-size:clamp(23px,3vw,34px);line-height:1.55;letter-spacing:-.6px}
+.hero p{color:var(--muted);font-size:14px;margin:2px 0 20px}
+form{display:flex;align-items:stretch;gap:9px;flex-wrap:wrap}
+.search-field{display:flex;align-items:center;gap:10px;flex:1;min-width:190px;background:var(--surface);
+ border:1px solid var(--line);border-radius:13px;padding:0 13px}
+.search-field .ico{color:var(--muted)}
+.search-field:focus-within{border-color:var(--focus)}
+input{min-width:0;width:100%;border:0;background:transparent;padding:11px 0;outline:none!important}
+input::placeholder{color:var(--muted);opacity:.85}
+form button,.file{min-height:47px;border-radius:13px}
+.file{background:var(--surface);white-space:nowrap}
+#summary:empty,#version:empty{display:none}
+#summary section{margin:0;display:flex;align-items:center;gap:16px;flex-wrap:wrap;padding:16px 20px;
+ border:1px solid var(--line);border-radius:18px;background:var(--surface);box-shadow:var(--shadow)}
+#summary section>div{flex:1;min-width:140px;font-weight:650;line-height:1.65}
+#summary section img{width:62px;height:62px;object-fit:contain;border-radius:11px;background:#fff}
+#summary{margin-top:22px}
+#summary nav{margin-bottom:12px}
+#summary strong,article strong{color:var(--ink);font-size:18px;white-space:nowrap}
+.results-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:25px 0 10px}
+.results-heading h2{font-size:20px;letter-spacing:-.3px}
+#status{color:var(--muted);font-size:13px;display:flex;align-items:center;gap:8px;min-height:24px}
+#status.busy:before{content:'';width:14px;height:14px;flex:none;border:2px solid var(--line);
+ border-top-color:var(--focus);border-radius:50%;animation:spin .85s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+#results{display:grid;gap:9px;padding:0;margin:0}
+#results:not(:has(article)){background:var(--surface);border:1px solid var(--line);border-radius:17px;
+ padding:22px;color:var(--muted);text-align:center}
+article{display:flex;align-items:center;gap:13px;flex-wrap:wrap;padding:16px 18px;
+ border:1px solid var(--line);border-radius:16px;background:var(--surface);box-shadow:0 3px 8px #00000005}
+article>div{flex:1;min-width:150px;overflow-wrap:anywhere;font-weight:650;line-height:1.7}
+article small{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:12px;font-weight:400}
+.source-logo{width:17px;height:17px;object-fit:contain;flex:none}
+.offer-meta{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.offer-title{display:block;color:var(--muted);font-size:12px;font-weight:400;line-height:1.55}
+.more-results{display:flex;justify-content:flex-end;margin-top:3px}
+article img:not(.source-logo){width:52px;height:52px;object-fit:contain;border-radius:9px;background:#fff}
+a.action{font-size:13px;padding:7px 11px;color:var(--ink)}
+a.action .ico,button .ico,.file .ico{width:18px;height:18px}
+.money{display:inline-flex;align-items:center;gap:4px;direction:ltr;white-space:nowrap;font-variant-numeric:tabular-nums}
+footer{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;
+ margin-top:28px;padding-top:13px;border-top:1px solid var(--line);color:var(--muted);font-size:12px}
+#version{color:var(--muted);font-size:12px;margin-top:8px}
+[hidden]{display:none!important}
+@media(max-width:680px){
+ .top-inner{padding:11px 15px;gap:9px;flex-wrap:wrap}
+ .brand img{width:40px;height:40px}.brand strong{font-size:18px}
+ .main-nav{order:3;margin:0;width:100%}.main-nav button{flex:1}
+ main{padding:17px 14px}.hero{padding:19px 16px;border-radius:18px}
+ form .search-field{flex-basis:100%}form button,form .file{flex:1}
+ article{padding:12px;gap:9px}#summary section{padding:12px;gap:10px}
+ .results-heading{display:block}.results-heading h2{font-size:18px}
+}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important}}
+.empty-state{display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:5px;padding:24px 12px;color:var(--muted)}
+.empty-state .empty-icon{display:grid;place-items:center;width:45px;height:45px;border-radius:14px;background:var(--accent-soft);color:var(--focus);margin-bottom:4px}
+.empty-state strong{color:var(--ink);font-weight:650}
+.empty-state small{font-size:13px;max-width:420px}
+</style>
+</head>
+<body>
+<header class="topbar"><div class="top-inner">
+ <div class="brand"><img src="data:image/png;base64,__BRAND__" alt=""><div><strong>تخفیف‌سنج</strong><small>برنامه ویندوز</small></div></div>
+ <nav class="main-nav" aria-label="بخش‌های برنامه">
+  <button id="compare" class="active"><span data-icon="compare"></span>مقایسه</button>
+  <button id="library"><span data-icon="layers"></span>کالکشن‌ها</button>
+ </nav>
+ <div class="top-actions">
+  <button id="update" title="بررسی به‌روزرسانی" aria-label="بررسی به‌روزرسانی"><span data-icon="refresh"></span></button>
+  <button id="exitApp" title="خروج کامل" aria-label="خروج کامل"><span data-icon="close"></span></button>
+ </div>
+</div></header>
+<main>
+ <section class="hero">
+  <div class="eyebrow"><span data-icon="tag"></span>جست‌وجو و مقایسه</div>
+  <h1 id="pageTitle">قیمت کالا را مقایسه کنید</h1>
+  <p id="pageDescription">نام یا پیوند محصول را وارد کنید، یا صفحهٔ کالا را در Edge باز کنید.</p>
+  <form id="search">
+   <label class="search-field"><span data-icon="search"></span><input id="query" placeholder="نام کالا، برند، مدل یا پیوند" aria-label="نام کالا یا پیوند محصول" required maxlength="250"></label>
+   <button class="primary" type="submit"><span data-icon="search"></span>جست‌وجو</button>
+   <label class="file" tabindex="0"><span data-icon="upload"></span>جست‌وجو با عکس<input id="photo" type="file" accept="image/*" hidden></label>
+  </form>
+ </section>
+ <div id="summary"></div>
+ <div class="results-heading"><h2 id="resultsTitle">پیشنهادهای فروشندگان</h2><div id="status" role="status" aria-live="polite"></div></div>
+ <section id="results" aria-label="نتایج"><div class="empty-state"><span class="empty-icon"><span data-icon="search"></span></span><strong>هنوز پیشنهادی نمایش داده نشده است</strong><small>نام یا پیوند کالا را جست‌وجو کنید تا پیشنهادهای فروشندگان اینجا نمایش داده شوند.</small></div></section>
+ <div id="version"></div>
+ <footer><span>تخفیف‌سنج ویندوز</span><span>مقایسهٔ قیمت فروشگاه‌ها</span></footer>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+async function api(data){
+ const r=await fetch('/api',{method:'POST',headers:{'Content-Type':'application/json','X-Key':'__KEY__'},body:JSON.stringify(data)});
+ if(!r.ok)throw Error('پاسخ سرویس دریافت نشد');
+ return r.json()
+}
+const Store={get:()=>({settings:{}}),getTorobCooldown:()=>Number(localStorage.cooldown||0),setTorobCooldown:t=>localStorage.cooldown=t};
+const Log={info(){},warn(){},error(){}};
+let torobQueue=Promise.resolve(),torobStarted=0;
+const Net={
+ async request(url,opts={}){
+  const perform=async()=>{
+   const r=await api({url,method:opts.method,body:opts.body,headers:opts.headers,referer:opts.referer});
+   if(r.status>=400){
+    if(r.status===490)Store.setTorobCooldown(Date.now()+TOROB_HTTP_490_COOLDOWN_MS);
+    throw Object.assign(Error('HTTP '+r.status),{status:r.status})
+   }
+   return r.text
+  };
+  if(new URL(url).hostname!=='api.torob.com')return perform();
+  const task=torobQueue.then(async()=>{
+   if(Store.getTorobCooldown()>Date.now())throw Object.assign(Error('محدودیت موقت ترب'),{torobCooldown:true});
+   await new Promise(resolve=>setTimeout(resolve,Math.max(0,TOROB_REQUEST_MIN_GAP_MS-(Date.now()-torobStarted))));
+   torobStarted=Date.now();return perform()
+  });
+  torobQueue=task.catch(()=>{});return task
+ },
+ async json(url,opts){return JSON.parse(await Net.request(url,opts))}
+};
+/*ENGINE*/
+const saved=()=>JSON.parse(localStorage.items||'[]');
+function icon(name,extra=''){
+ const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+ svg.setAttribute('class','ico '+extra);svg.setAttribute('viewBox',name==='toman'?'0 0 14 16':'0 0 24 24');
+ svg.setAttribute('aria-hidden','true');svg.innerHTML=SolarIcons[name]||'';return svg
+}
+for(const slot of document.querySelectorAll('[data-icon]'))slot.replaceWith(icon(slot.dataset.icon));
+function money(n){
+ const amount=el('span');amount.className='money';amount.setAttribute('role','img');
+ const text=Number(n).toLocaleString('fa-IR');amount.setAttribute('aria-label',text+' تومان');
+ const digits=el('bdi',text);digits.setAttribute('aria-hidden','true');amount.append(digits,icon('toman','currency'));return amount
+}
+function el(tag,text,click){
+ const node=document.createElement(tag);node.textContent=text||'';if(click)node.onclick=click;return node
+}
+function link(text,url){
+ const a=el('a',text);a.className='action';a.href=url;a.target='_blank';a.rel='noopener noreferrer';
+ a.append(icon('link'));return a
+}
+function emptyState(title,description,name='search'){
+ const box=el('div');box.className='empty-state';
+ const mark=el('span');mark.className='empty-icon';mark.append(icon(name));
+ box.append(mark,el('strong',title),el('small',description));return box
+}
+function button(text,name,click){
+ const b=el('button',text,click);b.prepend(icon(name));return b
+}
+function page(mode){
+ const library=mode==='library';
+ $('pageTitle').textContent=library?'کالکشن‌های شما':'قیمت کالا را مقایسه کنید';
+ $('pageDescription').textContent=library?'کالاهای ذخیره‌شده را ببینید و دوباره مقایسه کنید.':'نام یا پیوند محصول را وارد کنید، یا صفحهٔ کالا را در Edge باز کنید.';
+ $('resultsTitle').textContent=library?'کالاهای ذخیره‌شده':'پیشنهادهای فروشندگان';
+ $('library').classList.toggle('active',library);$('compare').classList.toggle('active',!library);
+ $('library').setAttribute('aria-current',library?'page':'false');$('compare').setAttribute('aria-current',library?'false':'page')
+}
+function signature(img){
+ const c=document.createElement('canvas');c.width=c.height=16;
+ const ctx=c.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,16,16);ctx.drawImage(img,0,0,16,16);
+ return Array.from(ctx.getImageData(0,0,16,16).data)
+}
+async function picture(src){
+ const img=new Image();img.src=src;await img.decode();return img
+}
+let generation=0,current=null;
+function status(text,busy=false){$('status').textContent=text;$('status').classList.toggle('busy',busy)}
+function save(p){
+ const group=prompt('نام کالکشن','علاقه‌مندی‌ها')?.trim();if(!group)return;
+ const list=saved().filter(x=>x.title!==p.title||x.group!==group);
+ localStorage.items=JSON.stringify([{...p,group},...list]);showLibrary(group)
+}
+function showLibrary(group,pattern){
+ generation++;$('summary').replaceChildren();$('results').replaceChildren();
+ page('library');
+ const items=saved(),toolbar=el('nav');$('summary').append(toolbar);
+ for(const g of new Set(items.map(x=>x.group)))toolbar.append(el('button',g,()=>showLibrary(g)));
+ let rows=items.filter(x=>!group||x.group===group);
+ if(pattern){
+  const distance=x=>x.sig.reduce((a,b,i)=>a+Math.abs(b-pattern[i]),0);
+  rows=rows.filter(x=>x.sig).sort((a,b)=>distance(a)-distance(b));
+ }
+ status(pattern?'نزدیک‌ترین تصاویر در کالکشن‌های شما':group||'همهٔ کالکشن‌ها');
+ if(!rows.length)$('results').append(emptyState('هنوز کالایی ذخیره نشده است',pattern?'ابتدا کالاهای دارای عکس را از صفحهٔ محصول ذخیره کنید.':'کالاهای دلخواه را از صفحهٔ مقایسه ذخیره کنید.','layers'));
+ for(const item of rows){
+  const row=el('article');
+  if(item.thumb){const img=el('img');img.src=item.thumb;row.append(img)}
+  row.append(el('div',item.title),button('مقایسه','compare',()=>run(item)),button('حذف','trash',()=>{
+    localStorage.items=JSON.stringify(saved().filter(x=>x.title!==item.title||x.group!==item.group));showLibrary(group)
+  }));$('results').append(row)
+ }
+}
+async function run(p){
+ p={...p};
+ const id=++generation;current=p;$('query').value=p.title;
+ page('compare');
+ const summary=el('section'),title=el('div',p.title);summary.className='row';
+ summary.append(title);if(p.price)summary.append(money(p.price));
+ summary.append(button('ذخیره در کالکشن','heart',()=>save(p)));$('summary').replaceChildren(summary);
+ if(!p.thumb)loadThumbnail(p).then(img=>{
+  const c=document.createElement('canvas');c.width=c.height=88;c.getContext('2d').drawImage(img,0,0,88,88);p.thumb=c.toDataURL('image/jpeg',.76);p.sig=signature(img);summary.prepend(img)
+ }).catch(()=>{});
+ if(p.thumb){const img=el('img');img.src=p.thumb;summary.prepend(img)}
+ // Use the same official product identity as the extension before comparing.
+ if(!p.manual && /^(?:www\.)?digikala\.com$/.test(p.host||'') && /^\d+$/.test(p.id||'')){
+  status('در حال بررسی مشخصات محصول…',true);
+  try{
+   const data=await Sources.dk.product(p.id,p.variantId);
+   if(data){p.altTitles=[data.title,data.titleEn].filter(Boolean);p.brand=data.brand;p.brandEn=data.brandEn;
+    p.brandAliases=[data.brand,data.brandEn].filter(Boolean);p.variantTitle=data.chosen?.title||p.color||''}
+  }catch{}
+  if(id!==generation)return;
+ }
+ const groups=new Map(),sourceLinks=new Map(),sources=Object.values(Sources.registry),errors=[];
+ let finished=0,progress='';
+ function render(){
+  if(id!==generation)return;
+  const offers=[...groups.values()].flat().sort((a,b)=>a.price-b.price);
+  status([finished<sources.length?progress:'',U.toFa(finished)+' از '+U.toFa(sources.length)+' فروشگاه بررسی شد',U.toFa(offers.length)+' پیشنهاد',errors.length?'خطای دریافت از '+errors.join('، '):''].filter(Boolean).join(' · '),finished<sources.length);
+  $('results').replaceChildren();
+  if(!offers.length)$('results').append(emptyState(finished<sources.length?'در حال دریافت قیمت‌ها…':'پیشنهاد مطابقی پیدا نشد.',finished<sources.length?'نتایج به‌تدریج نمایش داده می‌شوند.':'نام یا مدل دیگری را جست‌وجو کنید.'));
+  for(const o of offers){
+   const row=el('article'),seller=el('div',o.seller);
+   const meta=el('small');meta.className='offer-meta';
+   const logo=ProviderLogoData[o.sourceId]||ExtraProviderLogoData[o.sourceId];
+   if(logo){const img=el('img');img.className='source-logo';img.src=logo;img.alt='';meta.append(img)}
+   meta.append(document.createTextNode(Sources.registry[o.sourceId].label));
+   seller.append(meta,el('span',o.matchTitle||''));seller.lastChild.className='offer-title';
+   row.append(seller,money(o.price));
+   if(/^https?:\/\//i.test(o.sellerUrl))row.append(link('فروشنده',o.sellerUrl));
+   $('results').append(row)
+  }
+  const torobLink=sourceLinks.get('torob');
+  if(torobLink){const more=el('div');more.className='more-results';more.append(link('مشاهدهٔ همه در ترب',torobLink));$('results').append(more)}
+ }
+ render();
+ await Promise.all(sources.map(async source=>{
+  try{
+   const r=await source.fetch(Model.product(p),{freeSearch:!!p.manual,query:p.manual?p.title:'',isCurrent:()=>generation===id,onProgress:(label,offers)=>{progress=label;if(offers)groups.set(source.id,offers);render()}});
+   groups.set(source.id,r.offers);
+   if(source.id==='torob' && /^https:\/\/(?:www\.)?torob\.com\//i.test(r.productUrl||''))sourceLinks.set(source.id,r.productUrl);
+   if(r.status==='error')errors.push(source.label+(r.error?' '+r.error:''))
+  }catch(e){errors.push(source.label+' ('+(e.message||'خطا')+')')}finally{finished++;if(source.id==='torob')progress='';render()}
+ }))
+}
+async function loadThumbnail(p){
+ const read=async url=>picture('data:image/jpeg;base64,'+await api({action:'image',url}));
+ if(p.image)try{return await read(p.image)}catch{}
+ if(/^(www\.)?digikala\.com$/.test(p.host)&&/^\d+$/.test(p.id)){
+  const result=await Net.json('https://api.digikala.com/product/v1/products/'+p.id+'/');
+  return read(result.data.product.images.main.url[0])
+ }
+ throw Error('عکس محصول موجود نیست')
+}
+$('search').onsubmit=e=>{e.preventDefault();if($('query').value.trim())run({title:$('query').value.trim(),manual:true})};
+$('library').onclick=()=>showLibrary();
+$('compare').onclick=()=>current?run(current):$('query').focus();
+$('photo').onchange=async e=>{
+ const file=e.target.files[0];if(!file)return;const url=URL.createObjectURL(file);
+ try{showLibrary('',signature(await picture(url)))}catch{status('خواندن عکس ممکن نشد')}finally{URL.revokeObjectURL(url);e.target.value=''}
+};
+document.querySelector('.file').onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();$('photo').click()}};
+$('update').onclick=async()=>{
+ const v=$('version');v.textContent='بررسی نسخه‌ها…';
+ try{
+ const r=JSON.parse(await Net.request('https://api.github.com/repos/Soheil-Aghayani/Takhfifsanj/releases/latest'));
+ v.textContent='آخرین انتشار پروژه '+r.tag_name+' · ';
+ const exe=r.assets.find(a=>/^Takhfifsanj.*Windows.*\.exe$/i.test(a.name));
+ v.append(exe?link('دریافت نسخهٔ ویندوز',exe.browser_download_url):el('span','بستهٔ ویندوز در این انتشار موجود نیست.'))
+ }catch{v.textContent='بررسی نسخه ممکن نشد.'}
+};
+$('exitApp').onclick=()=>api({action:'exit'}).catch(()=>{status('برنامه بسته شد.');window.close()});
+status('');
+api({action:'current'}).then(p=>{
+ if(p?.cooldown) localStorage.cooldown=Math.max(Number(localStorage.cooldown||0),p.cooldown);
+ if(p?.title)run(p)
+});
+</script></html>

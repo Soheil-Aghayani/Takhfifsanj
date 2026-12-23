@@ -781,6 +781,8 @@ test('UI: pill is draggable (drag moves + saves, tap opens); wide toggle; show-a
   assert.equal(host.style.left, '190px'); assert.ok(!root.querySelector('#panel').classList.contains('open')); assert.equal(api.Store.get().settings.pos.left !== undefined, true);
   ev('pointerdown', 5, 5); ev('pointerup', 5, 5); pill.click(); assert.ok(root.querySelector('#panel').classList.contains('open'));
   api.App.state.tab = 'compare'; api.UI.render(); assert.equal(root.querySelectorAll('.offer').length, 5);
+  api.App.state.offers.push(...Array.from({ length: 4 }, (_, i) => api.Model.offer({ sourceId: 'emalls', seller: 'other' + i, price: 2500000 + i * 1000, matchLevel: 'high' })));
+  api.UI.render();
   root.querySelector('[data-act="toggleAll"]').click(); assert.equal(root.querySelectorAll('.offer').length, 9);
   const adv = root.innerHTML.indexOf('مشاور خرید'), first = root.innerHTML.indexOf('class="card offer'); assert.ok(adv > 0 && adv < first);
   root.querySelector('#wide').click(); assert.ok(root.querySelector('#panel').classList.contains('wide'));
@@ -831,7 +833,7 @@ test('torob: candidate switch replaces only Torob offers; manual query overrides
   searches.length = 0; await api.App.runCompare({ query: 'yrb22 apolo' }); assert.equal(searches.length, 1); assert.match(searches[0], /query=yrb22 apolo/); assert.deepEqual([...st.sources.torob.tried], ['yrb22 apolo']); w.close();
 });
 
-test('torob: merges same-code catalog records and sellers, while preserving explicit pack counts', async () => {
+test('torob: uses one same-code record and preserves explicit pack counts', async () => {
   const title = 'خودکار شیائومی مدل jel ink کد MJZXBO1WC';
   const exact = { name1: title, name2: '', price: 239990, random_key: 'pen-exact', is_adv: false };
   const alternate = { name1: 'خودکار شیائومی مدل MJZXBO1WC قطر نوشتاری ۰.۵ میلیمتر', name2: '', price: 300000, random_key: 'pen-spec', is_adv: false };
@@ -861,11 +863,10 @@ test('torob: merges same-code catalog records and sellers, while preserving expl
   assert.equal(api.Sources.torob.sameCandidateProduct(exact, multiPack), false);
   const result = await api.Sources.torob.fetch(prod, { query: 'خودکار شیائومی jel ink کد mjzxbo1wc' });
   assert.equal(result.candidates.filter(candidate => ['pen-exact', 'pen-spec'].includes(candidate.key)).length, 1);
-  assert.deepEqual(new Set(sellerCalls), new Set(['pen-exact', 'pen-spec']));
-  assert.equal(result.offers.length, 3);
+  assert.deepEqual(sellerCalls, ['pen-exact']);
+  assert.equal(result.offers.length, 2);
   const lowest = result.offers.find(offer => offer.seller === 'فروشگاه الف');
-  assert.equal(lowest.price, 239990);
-  assert.ok(lowest.flags.includes('dedup:2'));
+  assert.equal(lowest.price, 260000);
   w.close();
 });
 
@@ -992,4 +993,50 @@ test('safety: CSV export neutralizes spreadsheet formula prefixes', () => {
   api.Store.touchProduct('example:1', { title: '=1+1', local: [] });
   const csv = api.Exporter.csvFor('example:1', [{ t: Date.UTC(2026, 10, 1), price: 10, source: 'fixture' }]);
   assert.ok(csv.includes(",'=1+1,"));
+});
+test('torob: limits requests and returns only five cheapest offers with a product link', async () => {
+  const { api, w } = makeEnv(); api.Store.load();
+  const torob = api.Sources.torob, title = 'خودکار شیائومی مدل jel ink کد MJZXBO1WC';
+  const uuid = '2db1d0a1-c8f0-455b-82fc-9d64497dfed4';
+  const row = { name1: title, price: 240000, random_key: uuid };
+  let searches = 0, sellers = 0;
+  torob.search = async () => { searches++; return { results: [row, { ...row, random_key: 'other' }] }; };
+  torob.sellers = async () => { sellers++; return [7, 3, 5, 1, 6, 2, 4].map(price => ({ price })); };
+  const result = await torob.fetch({ title });
+  assert.equal(searches, 1); assert.equal(sellers, 1);
+  assert.deepEqual(Array.from(result.offers, o => o.price), [1, 2, 3, 4, 5]);
+  assert.equal(result.productUrl, 'https://torob.com/p/' + uuid + '/');
+  assert.match(torob.productUrl({ random_key: 'invalid' }, title), /^https:\/\/torob\.com\/search\/\?query=/);
+  assert.match(torob.productUrl({ web_client_absolute_url: 'https://evil.example/p/x' }, title), /^https:\/\/torob\.com\/search\//);
+  w.close();
+});
+
+test('torob: retries only an empty matching record and stops on HTTP 490', async () => {
+  const { api, w } = makeEnv(); api.Store.load();
+  const torob = api.Sources.torob, title = 'خودکار شیائومی مدل jel ink کد MJZXBO1WC';
+  const rows = ['first', 'second', 'third'].map(random_key => ({ name1: title, price: 240000, random_key }));
+  const calls = [];
+  torob.search = async () => ({ results: rows });
+  torob.sellers = async (_, row) => { calls.push(row.random_key); return row.random_key === 'first' ? [] : [{ price: 10 }]; };
+  const result = await torob.fetch({ title });
+  assert.deepEqual(calls, ['first', 'second']); assert.equal(result.chosenKey, 'second');
+  calls.length = 0;
+  torob.sellers = async (_, row) => { calls.push(row.random_key); throw Object.assign(new Error('HTTP 490'), { status: 490 }); };
+  await assert.rejects(torob.fetch({ title }), /490/);
+  assert.deepEqual(calls, ['first']); w.close();
+});
+
+test('torob: free search uses one seller lookup and falls back at most once', async () => {
+  const { api, w } = makeEnv(); api.Store.load();
+  const torob = api.Sources.torob;
+  const rows = ['A01', 'A02', 'A03'].map((code, i) => ({ name1: 'گوشی سامسونگ Galaxy ' + code, price: 100 + i, random_key: code }));
+  const calls = [];
+  torob.search = async () => ({ results: rows });
+  torob.sellers = async (_, row) => { calls.push(row.random_key); return calls.length === 1 ? [] : [{ price: 100 }]; };
+  const result = await torob.fetch({ title: '' }, { query: 'گوشی سامسونگ', freeSearch: true });
+  assert.equal(calls.length, 2); assert.equal(result.offers.length, 1);
+  calls.length = 0;
+  torob.sellers = async (_, row) => { calls.push(row.random_key); throw Object.assign(new Error('HTTP 490'), { status: 490 }); };
+  await assert.rejects(torob.fetch({ title: '' }, { query: 'گوشی سامسونگ', freeSearch: true }), /490/);
+  assert.equal(calls.length, 1); w.close();
 });

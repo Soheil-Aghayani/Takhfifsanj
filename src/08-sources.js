@@ -5,9 +5,9 @@ const Sources = (() => {
   const saveTorobCooldown = until => typeof Store !== 'undefined' && Store.setTorobCooldown ? Store.setTorobCooldown(until) : Promise.resolve();
   const DK_REF = 'https://www.digikala.com/';
   const SEARCH_QUERY_NOISE = new Set(['مخصوص', 'مدل', 'قیمت', 'خرید', 'ارزان', 'ارزانترین', 'اورجینال', 'اصل', 'مناسب', 'و', 'با', 'از', 'برای', 'در', 'به']);
-  const TOROB_FREE_SEARCH_PRODUCT_LIMIT = 10;
-  const TOROB_FREE_SEARCH_BATCH_SIZE = 4;
-  const TOROB_PRODUCT_RECORD_LIMIT = 6;
+  const TOROB_FREE_SEARCH_PRODUCT_LIMIT = 2;
+  const TOROB_PRODUCT_RECORD_LIMIT = 2;
+  const TOROB_OFFER_LIMIT = 5;
   // Torob appends VAR-* catalog identifiers to some titles. These identify
   // Torob records, not shopper-facing models or variants, so ignore them in
   // matching, deduplication, and the visible candidate title.
@@ -93,9 +93,11 @@ const Sources = (() => {
       const brandCodeQuery = searchableBrand && codeQuery ? `${String(searchableBrand).trim()} ${codeQuery}` : '';
       const liters = Match.specs(prod.title).l;
       const capacityQuery = liters?.size === 1 && prefix ? `${prefix} ${[...liters][0]} لیتر` : '';
+      const compactTitle = U.normalize(core).replace(/ (?:مناسب انواع پوست|ظرفیت|حجم|وزن|مخصوص|اصل) /g, ' ')
+        .replace(/\s+/g, ' ').trim();
       const candidates = codes.length
         ? [brandCodeQuery, focused, ...(brandCodeQuery ? [] : [codeQuery]), core, shortEnglish]
-        : [core, capacityQuery, searchTokens(core).slice(0, 5).join(' '), shortEnglish];
+        : [compactTitle, core, capacityQuery, searchTokens(core).slice(0, 5).join(' '), shortEnglish];
       const distinct = new Map();
       for (const candidate of candidates) {
         const key = U.normalize(candidate);
@@ -104,6 +106,22 @@ const Sources = (() => {
       return [...distinct.values()].slice(0, 4);
     },
     candidateTitle,
+    productUrl(row, query = '') {
+      // Torob's random_key is the product-page UUID. Do not treat arbitrary
+      // merchant URLs as a Torob product page.
+      for (const raw of [row?.web_client_absolute_url, row?.product_url]) {
+        if (typeof raw !== 'string' || !raw) continue;
+        try {
+          const url = new URL(raw, 'https://torob.com/');
+          if (url.protocol === 'https:' && ['torob.com', 'www.torob.com'].includes(url.hostname) &&
+            /^\/p\/[^/]+(?:\/|$)/.test(url.pathname)) return url.href;
+        } catch {}
+      }
+      const key = String(row?.random_key || '');
+      if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(key))
+        return 'https://torob.com/p/' + key + '/';
+      return 'https://torob.com/search/?query=' + encodeURIComponent(query || candidateTitle(row));
+    },
     candidateProfile(r) {
       const title = torob.candidateTitle(r);
       const normalized = U.normalize(title), codes = Match.modelCodes(title);
@@ -230,14 +248,17 @@ const Sources = (() => {
       const res = await Net.json('https://api.torob.com/v4/base-product/sellers/?' + params, { referer: TOROB_REF, timeout: 15000, anonymous: true });
       const list = res?.results || res?.products_info?.result || [], ts = Date.now();
       const excludedOffer = s => [s.page_url, s.redirect_url, s.product_url, s.url].filter(Boolean).some(isExcludedTorobSellerPage);
-      const sellerTitle = s => String(s.name1 || s.product_name || s.title || '').trim();
+      const sellerTitle = s => [s.name1 || s.product_name || s.title || '', s.name2 || ''].filter(Boolean).join(' ').trim();
       const conflictingTitle = s => {
         const title = sellerTitle(s);
         if (!title) return false;
         const references = freeSearch ? [baseTitle] : [prod.title, baseTitle];
         return references.some(reference => {
           const model = Match.modelCodeMatch(reference, title);
+          const expectedBrands = Match.brandFamilies(reference), actualBrands = Match.brandFamilies(title);
           return Match.specCompatibility(reference, title).conflicts.length > 0
+            || (expectedBrands.length > 0 && actualBrands.length > 0 && !actualBrands.some(b => expectedBrands.includes(b)))
+            || (!freeSearch && Match.variantCompatibility(prod.variantTitle || prod.color || '', title).status === 'mismatch')
             || (Match.modelCodes(title).length > 0 && model.codes.length > 0 && model.found.length === 0)
             || !!Match.identityConflict(reference, title, { strict: false });
         });
@@ -270,9 +291,9 @@ const Sources = (() => {
       for (const o of raw) { const k = o.sellerKey || o.seller; dup[k] = (dup[k] || 0) + 1; const cur = byS.get(k); if (!cur || o.price < cur.price) byS.set(k, o); }
       const offers = [...byS.values()].map(o => { const k = o.sellerKey || o.seller; if (dup[k] > 1) o.flags = [...o.flags, 'dedup:' + dup[k]]; return o; });
       Log.info('torob', `${raw.length} فروشنده → ${offers.length} پس از حذف تکراری`);
-      return offers;
+      return offers.sort((a, b) => a.price - b.price).slice(0, TOROB_OFFER_LIMIT);
     },
-    async fetch(prod, { query, pickKey, freeSearch = false } = {}) {
+    async fetch(prod, { query, pickKey, freeSearch = false, onProgress, isCurrent } = {}) {
       const tried = [], nearMiss = new Map(), rejected = new Set(), byKey = new Map();
       const qs = torob.queries(prod, query);
       const cooldownUntil = await getTorobCooldown();
@@ -283,20 +304,31 @@ const Sources = (() => {
         throw error;
       }
       const responses = [];
-      const primaryCodes = Match.modelCodes(prod.title);
-      const hasSpecificCode = primaryCodes.some(code => /[a-z]/.test(code) && code.length >= 4);
+      const savedVerdict = row => {
+        if (freeSearch || !prod.key || typeof Store === 'undefined' || !Store.matchFeedbackFor) return '';
+        const productKey = String(prod.key) + '|variant|' + String(prod.variantId || '');
+        return Store.matchFeedbackFor(productKey, { sourceId: 'torob', candidateId: row.random_key, matchTitle: torob.candidateTitle(row) })?.verdict || '';
+      };
+      const pace = async () => {
+        if (onProgress) await U.sleep(2200);
+        if (isCurrent && !isCurrent()) throw new Error('جست‌وجو تغییر کرد');
+      };
       for (let index = 0; index < qs.length; index++) {
+        if (index) await pace();
+        onProgress?.('جست‌وجوی ترب · عبارت ' + U.toFa(index + 1) + ' از ' + U.toFa(qs.length));
         const q = qs[index];
         try {
           const res = await torob.search(q);
           responses.push({ q, index, res });
-          // Avoid redundant searches when a full, unambiguous model already matched.
-          if (!freeSearch && hasSpecificCode && res.results.some(row => {
-            if (!row?.random_key || row.is_adv || !(Number(row.price) > 0)) return false;
-            const verdict = torob.evalCand(prod, row);
-            return verdict.ok && verdict.level === 'high' && !verdict.flags.includes('variant-unverified');
-          })) break;
           if (freeSearch && res.results.some(row => row?.random_key && Number(row.price) > 0 && !row.is_adv && freeSearchMatch(query, torob.candidateTitle(row)).ok)) break;
+          // A verified, high-scoring match is enough for the normal comparison.
+          // Search remaining phrases only if no such match exists, or if the
+          // selected record later has no usable sellers.
+          if (!freeSearch && !pickKey && res.results.some(row => {
+            if (!row?.random_key || !row.name1 || row.is_adv || !(Number(row.price) > 0) || savedVerdict(row) === 'wrong') return false;
+            const ev = torob.evalCand(prod, row);
+            return ev.ok && ev.level === 'high' && !ev.flags.includes('variant-unverified');
+          })) break;
         }
         catch (error) {
           responses.push({ q, index, error });
@@ -308,15 +340,12 @@ const Sources = (() => {
           }
         }
       }
+      const blockedSearch = responses.find(item => item.error?.status === 490 || item.error?.torobCooldown);
+      if (blockedSearch) throw blockedSearch.error;
       const rank = { high: 0, medium: 1, low: 2 };
       const variantRank = candidate => candidate.ev.flags.includes('variant-unverified') ? 1 : 0;
       const feedbackRank = candidate => candidate.feedback === 'correct' ? 0 : candidate.feedback === 'wrong' ? 2 : 1;
       const compareCandidates = (a, b) => feedbackRank(a) - feedbackRank(b) || variantRank(a) - variantRank(b) || rank[a.ev.level] - rank[b.ev.level] || b.ev.score - a.ev.score || a.queryIndex - b.queryIndex || Number(a.r.price) - Number(b.r.price);
-      const savedVerdict = row => {
-        if (freeSearch || !prod.key || typeof Store === 'undefined' || !Store.matchFeedbackFor) return '';
-        const productKey = String(prod.key) + '|variant|' + String(prod.variantId || '');
-        return Store.matchFeedbackFor(productKey, { sourceId: 'torob', candidateId: row.random_key, matchTitle: torob.candidateTitle(row) })?.verdict || '';
-      };
       let firstError = null, successfulSearches = 0;
       for (const item of responses) {
         tried.push(item.q);
@@ -359,61 +388,94 @@ const Sources = (() => {
       const misses = [...nearMiss.values()].slice(0, 3);
       if (!ok.length) return { status: 'no-match', offers: [], note: freeSearch ? `در ترب نتیجه‌ای برای «${query}» پیدا نشد` : 'محصول مطابقی در ترب با اطمینان کافی پیدا نشد (' + tried.length + ' جست‌وجو)', nearMiss: freeSearch ? [] : misses, rejected: rejected.size, tried, candidates: [], query: tried[0] || '' };
       if (freeSearch) {
-        // A free-text search can describe several products. Fetch seller lists for
-        // a small set of distinct, relevant Torob results instead of comparing
-        // only the first result with the product open in the browser.
-        const selected = ok.slice(0, TOROB_FREE_SEARCH_PRODUCT_LIMIT), groups = [];
-        let successfulSellerLookups = 0, failedSellerLookups = 0, firstSellerError = null;
-        for (let i = 0; i < selected.length; i += TOROB_FREE_SEARCH_BATCH_SIZE) {
-          const batch = selected.slice(i, i + TOROB_FREE_SEARCH_BATCH_SIZE);
-          const results = await Promise.allSettled(batch.map(candidate => torob.sellers(prod, candidate.r, candidate.ev, candidate.searchId, { freeSearch: true })));
-          for (const result of results) {
-            if (result.status === 'fulfilled') { successfulSellerLookups++; groups.push(result.value); }
-            else {
-              failedSellerLookups++;
-              const error = result.reason instanceof Error ? result.reason : new Error(String(result.reason || 'خطای نامشخص'));
-              firstSellerError ||= error;
-              Log.warn('torob', 'دریافت فهرست فروشندگان یک نتیجه ناموفق بود: ' + error.message);
+        // Look up one product's sellers. Try a second relevant product only
+        // when the first has no usable sellers or its lookup fails.
+        const selected = ok.slice(0, TOROB_FREE_SEARCH_PRODUCT_LIMIT);
+        let lastError = null, lookedUp = 0;
+        for (const candidate of selected) {
+          if (lookedUp) await pace();
+          lookedUp++;
+          onProgress?.('بررسی فروشندگان ترب · ' + U.toFa(lookedUp) + ' از ' + U.toFa(selected.length));
+          try {
+            const offers = (await torob.sellers(prod, candidate.r, candidate.ev, candidate.searchId, { freeSearch: true }))
+              .sort((a, b) => a.price - b.price).slice(0, TOROB_OFFER_LIMIT);
+            if (offers.length) {
+              onProgress?.('فروشندگان ترب', offers);
+              return { status: 'ok', offers, note: torob.candidateTitle(candidate.r), nearMiss: [], rejected: rejected.size,
+                tried, candidates: [], chosenKey: candidate.r.random_key, query: candidate.q, productUrl: torob.productUrl(candidate.r, query) };
+            }
+          } catch (reason) {
+            lastError = reason;
+            if (reason.status === 490 || reason.torobCooldown) {
+              await saveTorobCooldown(Date.now() + Math.max(TOROB_HTTP_490_COOLDOWN_MS, reason.retryAfterMs || 0));
+              break;
+            }
+            Log.warn('torob', 'دریافت فهرست فروشندگان ناموفق بود: ' + reason.message);
+          }
+        }
+        if (lastError) throw lastError;
+        return { status: 'empty', offers: [], note: 'فروشنده‌ای برای نتیجهٔ منتخب پیدا نشد', nearMiss: [], rejected: rejected.size,
+          tried, candidates: [], chosenKey: '', query, productUrl: torob.productUrl(selected[0].r, query) };
+      }
+      let pick = (pickKey && ok.find(x => x.r.random_key === pickKey)) || ok[0];
+      const selectedGroup = productGroups.find(group => group.some(candidate => candidate.r.random_key === pick.r.random_key)) || [pick];
+      const alternates = pickKey ? [] : selectedGroup.filter(candidate => candidate !== pick && candidate.feedback !== 'wrong');
+      const strong = candidate => candidate.ev.level === 'high' && !candidate.ev.flags.includes('variant-unverified');
+      let offers = [], sellerError = null, attempts = 0, current = pick;
+      while (current && attempts < TOROB_PRODUCT_RECORD_LIMIT) {
+        if (attempts) await pace();
+        const label = 'بررسی فروشندگان ترب · ' + U.toFa(attempts + 1) + ' از ' + U.toFa(TOROB_PRODUCT_RECORD_LIMIT);
+        onProgress?.(label);
+        attempts++;
+        try {
+          const value = await torob.sellers(prod, current.r, current.ev, current.searchId);
+          if (value.length) {
+            if (!offers.length || strong(current)) { offers = [...value].sort((a, b) => a.price - b.price).slice(0, TOROB_OFFER_LIMIT); pick = current; }
+            onProgress?.(label, offers);
+            if (strong(current) || !alternates.some(strong)) break;
+          }
+        } catch (reason) {
+          sellerError = reason;
+          if (reason.status === 490 || reason.torobCooldown) {
+            await saveTorobCooldown(Date.now() + Math.max(TOROB_HTTP_490_COOLDOWN_MS, reason.retryAfterMs || 0));
+            break;
+          }
+        }
+        if (attempts >= TOROB_PRODUCT_RECORD_LIMIT) break;
+        // A second record is useful only for an empty/failed result or when
+        // it has stronger identity evidence. Never combine different variants.
+        current = offers.length ? alternates.find(strong) : alternates[0];
+        if (!current && !offers.length && !pickKey) {
+          // The first strong search may have stopped the search ladder early.
+          // Try remaining phrases only to find the same product's fallback.
+          for (let index = responses.length; index < qs.length && !current; index++) {
+            await pace();
+            const q = qs[index];
+            onProgress?.('جست‌وجوی ترب · عبارت ' + U.toFa(index + 1) + ' از ' + U.toFa(qs.length));
+            tried.push(q);
+            try {
+              const res = await torob.search(q);
+              current = res.results.filter(row => row?.random_key && row.random_key !== pick.r.random_key && row.name1 &&
+                !row.is_adv && Number(row.price) > 0 && torob.sameCandidateProduct(pick.r, row) && savedVerdict(row) !== 'wrong')
+                .map(row => ({ r: row, ev: torob.evalCand(prod, row), searchId: res.searchId, q, feedback: savedVerdict(row) }))
+                .filter(candidate => candidate.ev.ok && candidate.ev.level !== 'low')
+                .sort(compareCandidates)[0];
+              if (current) { ok.push(current); alternates.push(current); }
+            } catch (reason) {
+              if (reason.status === 490 || reason.torobCooldown) {
+                sellerError = reason;
+                await saveTorobCooldown(Date.now() + Math.max(TOROB_HTTP_490_COOLDOWN_MS, reason.retryAfterMs || 0));
+                break;
+              }
             }
           }
         }
-        if (!successfulSellerLookups && firstSellerError) throw firstSellerError;
-        const unique = new Map();
-        for (const offer of groups.flat()) {
-          const key = `${offer.sellerKey || offer.seller}|${offer.price}|${offer.sellerUrl}|${U.normalize(offer.matchTitle)}`;
-          if (!unique.has(key)) unique.set(key, offer);
-        }
-        const offers = [...unique.values()];
-        const note = `${U.toFa(selected.length)} محصول مرتبط با «${query}» در ترب بررسی شد${failedSellerLookups ? `؛ دریافت قیمت ${U.toFa(failedSellerLookups)} مورد ناموفق بود` : ''}`;
-        return { status: offers.length ? 'ok' : 'empty', offers, note, nearMiss: [], rejected: rejected.size, tried, candidates: [], chosenKey: '', query };
       }
-      const pick = (pickKey && ok.find(x => x.r.random_key === pickKey)) || ok[0], base = pick.r;
-      const selectedGroup = productGroups.find(group => group.some(candidate => candidate.r.random_key === pick.r.random_key)) || [pick];
-      const baseTitle = torob.candidateTitle(base);
+      if (!offers.length && sellerError) throw sellerError;
+      const base = pick.r, baseTitle = torob.candidateTitle(base);
       Log.info('torob', `محصول انتخاب‌شده: ${baseTitle} [${pick.ev.level} ${pick.ev.score}]`);
-      const records = selectedGroup.filter(candidate => pick.feedback === 'wrong' || candidate.feedback !== 'wrong').slice(0, TOROB_PRODUCT_RECORD_LIMIT);
-      if (selectedGroup.length > 1) Log.info('torob', `${U.toFa(selectedGroup.length)} رکورد هم‌محصول؛ بررسی ${U.toFa(records.length)} رکورد فروش`);
-      if (selectedGroup.length > records.length) Log.warn('torob', `برای جلوگیری از درخواست زیاد، ${U.toFa(selectedGroup.length - records.length)} رکورد هم‌محصول بررسی نشد`);
-      const sellerResults = await Promise.allSettled(records.map(candidate => torob.sellers(prod, candidate.r, candidate.ev, candidate.searchId)));
-      const sellerErrors = sellerResults.filter(result => result.status === 'rejected');
-      const successfulSellerResults = sellerResults.filter(result => result.status === 'fulfilled').map(result => result.value);
-      if (!successfulSellerResults.length && sellerErrors.length) throw sellerErrors[0].reason;
-      if (sellerErrors.length) Log.warn('torob', `دریافت فهرست فروش ${U.toFa(sellerErrors.length)} رکورد هم‌محصول ناموفق بود`);
-      const bySeller = new Map(), sellerCopies = new Map();
-      for (const offer of successfulSellerResults.flat()) {
-        const key = offer.sellerKey || offer.seller;
-        const prior = bySeller.get(key);
-        const duplicateFlag = offer.flags.find(flag => /^dedup:\d+$/.test(flag));
-        sellerCopies.set(key, (sellerCopies.get(key) || 0) + (duplicateFlag ? Number(duplicateFlag.slice(6)) : 1));
-        if (!prior || offer.price < prior.price) bySeller.set(key, offer);
-      }
-      const offers = [...bySeller.values()].map(offer => {
-        const key = offer.sellerKey || offer.seller, count = sellerCopies.get(key) || 1;
-        if (count <= 1) return offer;
-        return { ...offer, flags: [...offer.flags.filter(flag => !/^dedup:\d+$/.test(flag)), 'dedup:' + count] };
-      });
       const candidates = ok.slice(0, 6).map(x => ({ key: x.r.random_key, title: torob.candidateTitle(x.r), price: Number(x.r.price), level: x.ev.level }));
-      return { status: offers.length ? 'ok' : 'empty', offers, note: baseTitle, nearMiss: misses, rejected: rejected.size, tried, candidates, chosenKey: base.random_key, query: pick.q };
+      return { status: offers.length ? 'ok' : 'empty', offers, note: baseTitle, nearMiss: misses, rejected: rejected.size, tried, candidates, chosenKey: base.random_key, query: pick.q, productUrl: torob.productUrl(base, pick.q) };
     }
   };
 

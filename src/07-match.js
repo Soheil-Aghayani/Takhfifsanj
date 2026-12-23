@@ -23,10 +23,16 @@ const Match = (() => {
   }
   function modelCodeMatch(src, cand) {
     const codes = modelCodes(src), candidateCodes = new Set(modelCodes(cand));
-    const compatible = (source, candidate) => source === candidate
+    const submodels = new Map([...U.digits(cand).matchAll(/\b([a-z]{2,}\d+[a-z0-9]*)\/(\d{2})(?!\d)/gi)]
+      .map(m => [(m[1] + m[2]).toLowerCase(), m[1].toLowerCase()]));
+    const compatible = (source, candidate) => source === candidate || submodels.get(candidate) === source
       || (/^\d{3,6}$/.test(source) && candidate.endsWith(source))
       || (/^\d{3,6}$/.test(candidate) && source.endsWith(candidate));
-    const found = codes.filter(code => [...candidateCodes].some(candidate => compatible(code, candidate)));
+    let found = codes.filter(code => [...candidateCodes].some(candidate => compatible(code, candidate)));
+    // A title can explicitly pair a retail model with its manufacturer code.
+    // Accept either spelling only when the candidate contains no other model.
+    const paired = codes.length === 2 && codes.some(c => c.length <= 4) && codes.some(c => c.length >= 6);
+    if (paired && found.length && [...candidateCodes].every(c => codes.some(s => compatible(s, c)))) found = codes;
     return { codes, found, missing: codes.filter(code => !found.includes(code)) };
   }
   const UNITS = [['channel', /channel|ch|کاناله/], ['gb', /گیگابایت|گیگ|gb/], ['tb', /ترابایت|tb/], ['ml', /میلی ?لیتر|ml/], ['kg', /کیلوگرم|کیلو|kg/], ['g', /گرم|gr|(?<![a-z])g(?![a-z])/], ['mah', /mah|میلی ?آمپر/], ['w', /وات|(?<![a-z])w(?![a-z])/], ['inch', /اینچ|inch/], ['cm', /سانتی ?متر|cm/], ['mm', /میلی ?متر|mm/]];
@@ -54,7 +60,10 @@ const Match = (() => {
     ['sadoer', ['sadoer', 'سادور', 'سادوئر']],
     ['hiska', ['hiska', 'هیسکا']], ['onikuma', ['onikuma', 'اونیکوما', 'آنیکوما']],
     ['mcdodo', ['mcdodo', 'مک دودو', 'مک‌دودو']], ['anker', ['anker', 'انکر']],
-    ['xiaomi', ['xiaomi', 'شیائومی', 'شیاومی']], ['samsung', ['samsung', 'سامسونگ']],
+    ['xiaomi', ['xiaomi', 'شیائومی', 'شیاومی', 'mijia', 'میجیا']], ['samsung', ['samsung', 'سامسونگ']],
+    ['philips', ['philips', 'فیلیپس', 'فلیپس', 'فیلپس']],
+    ['seuzio', ['seuzio', 'سیوزیو']], ['casio', ['casio', 'کاسیو']],
+    ['nivea', ['nivea', 'نیوآ', 'نیو آ', 'نیوا']], ['sandisk', ['sandisk', 'سن دیسک', 'سندیسک']],
     ['apple', ['apple', 'اپل']], ['huawei', ['huawei', 'هواوی']],
     ['ugreen', ['ugreen', 'یوگرین']], ['ldnio', ['ldnio', 'الدینیو']],
     ['prime', ['prime', 'پرایم']], ['defacto', ['defacto', 'دفکتو', 'دفاکتو']],
@@ -87,10 +96,13 @@ const Match = (() => {
     let text = ' ' + U.normalize(raw) + ' ';
     const aliases = BRAND_FAMILIES.flatMap(([id, names]) => names.map(name => [U.normalize(name), id]));
     const words = [...aliases, ['گوشی موبایل', 'phone'], ['گوشی', 'phone'], ['موبایل', 'phone'], ['smartphone', 'phone'],
-      ['فلوئیدی', 'فلوئید'], ['فلویید', 'فلوئید'], ['بلوتوثی', 'بلوتوث'], ['ضدآفتاب', 'ضد آفتاب'], ['sunscreen', 'ضد آفتاب'], ['بی رنگ', 'invisible'], ['نامرئی', 'invisible']];
+      ['فلوئیدی', 'فلوئید'], ['فلویید', 'فلوئید'], ['بلوتوثی', 'بلوتوث'], ['ضدآفتاب', 'ضد آفتاب'], ['sunscreen', 'ضد آفتاب'], ['بی رنگ', 'invisible'], ['نامرئی', 'invisible'],
+      ['ماشین اصلاح موی صورت', 'ریش تراش'], ['ماشین اصلاح صورت', 'ریش تراش'],
+      ['مناسب انواع پوست', '']];
     for (const [from, to] of words.sort((a, b) => b[0].length - a[0].length)) text = text.split(' ' + from + ' ').join(' ' + to + ' ');
-    text = text.replace(/(\d+)\s+(گیگابایت|گیگ|gb|میلی لیتر|ml)(?=\s)/g, (_, n, unit) => n + (/^(گیگابایت|گیگ|gb)$/.test(unit) ? 'gb' : 'ml'));
-    return [...new Set(text.trim().split(/\s+/).filter(token => token && !U.STOP.has(token) && !['model', 'ظرفیت', 'شماره'].includes(token)))];
+    text = text.replace(/(\d+)\s*(گیگابایت|گیگ|gb|میلی لیتر|میلیلیتر|میل|ml|گرمی|گرم|gr|g)(?=\s)/g, (_, n, unit) => n + (/^(گیگابایت|گیگ|gb)$/.test(unit) ? 'gb' : /^(میلی لیتر|میلیلیتر|میل|ml)$/.test(unit) ? 'ml' : 'g'));
+    if (text.includes(' چای ')) text = text.replace(/ (?:خارجی|سیاه) /g, ' ');
+    return [...new Set(text.trim().split(/\s+/).filter(token => token && !U.STOP.has(token) && !['model', 'ظرفیت', 'حجم', 'شماره'].includes(token)))];
   }
   function brandFamilies(raw) {
     const text = ' ' + U.normalize(raw) + ' ';
@@ -103,6 +115,13 @@ const Match = (() => {
     ['case', ['قاب', 'کاور', 'case', 'phone cover', 'cover']],
     ['screen-protector', ['گلس', 'محافظ صفحه', 'screen protector', 'tempered glass']],
     ['phones', ['گوشی موبایل', 'گوشی', 'موبایل', 'smartphone', 'mobile phone', 'phone']],
+    ['shaver', ['ماشین اصلاح موی صورت', 'ماشین اصلاح صورت', 'ریش تراش', 'shaver']],
+    ['hairdryer', ['سشوار', 'hair dryer', 'hairdryer']],
+    ['drill', ['دریل', 'drill']], ['mouse', ['ماوس', 'mouse']],
+    ['calculator', ['ماشین حساب', 'calculator']],
+    ['moisturizer', ['کرم مرطوب کننده', 'moisturizer', 'moisturiser']],
+    ['tea', ['چای', 'tea']], ['scale', ['ترازو', 'scale']],
+    ['usb-storage', ['فلش مموری', 'usb flash drive']],
     ...PRODUCT_TYPES
   ];
   function productKind(raw) {
@@ -142,6 +161,13 @@ const Match = (() => {
     const sourceKind = productKind(source), candidateKind = productKind(candidate);
     if (sourceKind && candidateKind && sourceKind !== candidateKind)
       return { ok: false, score: 0, level: 'low', flags: ['category-mismatch'], reasons: ['نوع کالای نتیجه با محصول صفحه متفاوت است'] };
+    const qualifierGroups = sourceKind === 'tea' ? [['سیاه', 'سبز', 'سفید', 'اولانگ']]
+      : sourceKind === 'moisturizer' ? [['خشک', 'چرب', 'مختلط', 'حساس']] : [];
+    for (const group of qualifierGroups) {
+      const a = group.filter(word => hasPhrase(source, word)), b = group.filter(word => hasPhrase(candidate, word));
+      if (a.length && b.length && !a.some(word => b.includes(word)))
+        return { ok: false, score: 0, level: 'low', flags: ['spec-mismatch'], reasons: ['ویژگی محصول متفاوت است'] };
+    }
     const sourceCount = packageCount(source), candidateCount = packageCount(candidate);
     if (sourceCount && candidateCount && sourceCount !== candidateCount || strict && !sourceCount && candidateCount > 1)
       return { ok: false, score: 0, level: 'low', flags: ['package-mismatch'], reasons: ['تعداد کالا در بسته متفاوت است'] };
@@ -173,6 +199,27 @@ const Match = (() => {
     const name = U.normalize(value);
     return name && !['متفرقه', 'بدون برند', 'other', 'others', 'no brand', 'generic', 'miscellaneous'].includes(name);
   }
+  function bookIdentity(source, candidate) {
+    const isBook = s => /(?:^| )(?:کتاب|رمان|book|novel)(?: |$)/.test(U.normalize(s));
+    if (!isBook(source) || !isBook(candidate)) return null;
+    const digital = /(?:^| )(?:pdf|ebook|e book|صوتی|الکترونیکی|پی دی اف)(?: |$)/;
+    const a = U.normalize(source), b = U.normalize(candidate);
+    if (digital.test(a) !== digital.test(b) || /(?:^| )(?:پک|مجموعه|بسته|pack|bundle)(?: |$)/.test(b) && !/(?:پک|مجموعه|بسته|pack|bundle)/.test(a))
+      return { conflict: true };
+    const split = text => {
+      const clean = text.replace(/^(?:(?:کتاب|رمان|book|novel) )+/, '');
+      const parts = clean.split(/ (?:اثر|نوشته|نویسنده|تالیف|تألیف|نشر|انتشارات|author|publisher|by) /);
+      return { title: parts[0].trim(), rest: parts.slice(1).join(' ').trim() };
+    };
+    const x = split(a), y = split(b);
+    const author = a.match(/ (?:اثر|نوشته|نویسنده|author|by) (.+?)(?= (?:نشر|انتشارات|publisher) |$)/)?.[1];
+    const otherAuthor = b.match(/ (?:اثر|نوشته|نویسنده|author|by) (.+?)(?= (?:نشر|انتشارات|publisher) |$)/)?.[1];
+    const publisher = a.match(/ (?:نشر|انتشارات|publisher) (.+)$/)?.[1];
+    const otherPublisher = b.match(/ (?:نشر|انتشارات|publisher) (.+)$/)?.[1];
+    if (author && otherAuthor && author !== otherAuthor || publisher && otherPublisher && publisher !== otherPublisher) return { conflict: true };
+    const trimAuthor = title => author && title.endsWith(' ' + author) ? title.slice(0, -author.length - 1) : title;
+    return { matched: !!x.title && trimAuthor(x.title) === trimAuthor(y.title), conflict: false };
+  }
   function brandMismatch(brandAliases, candidate, strict) {
     const aliases = [...new Set((Array.isArray(brandAliases) ? brandAliases : [brandAliases]).filter(usableBrand).map(U.normalize).filter(x => x.length >= 2))];
     const expected = [...new Set(aliases.flatMap(brandFamilies))];
@@ -189,6 +236,11 @@ const Match = (() => {
       const rx = new RegExp('(\\d+(?:\\.\\d+)?)(?:' + re.source + ')', 'g'); let m;
       while ((m = rx.exec(t))) (out[u] ||= new Set()).add(Number(m[1]));
     }
+    // Grocery sellers commonly abbreviate millilitres as «میل».
+    for (const m of U.normalize(raw).matchAll(/(?:^|\s)(\d+(?:\.\d+)?)\s*میل(?=\s|$)/g))
+      (out.ml ||= new Set()).add(Number(m[1]));
+    for (const m of U.normalize(raw).matchAll(/(?:^|\s)(\d+(?:\.\d+)?)\s*(?:گرمی|گرم)(?=\s|$)/g))
+      (out.g ||= new Set()).add(Number(m[1]));
     const spf = /\bspf\s*(\d+(?:\.\d+)?)/gi; let match;
     while ((match = spf.exec(t))) (out.spf ||= new Set()).add(Number(match[1]));
     for (const match of U.digits(raw).matchAll(/(?<![a-z0-9])\d+(?:[./٫]\d+)?\s*(?:لیتر(?:ی)?|lit(?:er|re)s?|l)(?![a-zآ-ی])/gi)) {
@@ -297,7 +349,18 @@ const Match = (() => {
     if (identity) return identity;
     const typeConflict = productTypeMismatch(src, cand, strict);
     if (typeConflict) return typeConflict;
-    const brandConflict = brandMismatch(brandAliases, cand, strict);
+    const book = strict ? bookIdentity(src, cand) : null;
+    if (book?.conflict || book && !book.matched) return { ok: false, score: 0, level: 'low', flags: ['book-mismatch'], reasons: ['نسخه یا عنوان کتاب متفاوت است'] };
+    const publisherAlias = (Array.isArray(brandAliases) ? brandAliases : [brandAliases]).find(x => /^(?:نشر|انتشارات) /.test(U.normalize(x)));
+    const candidatePublisher = U.normalize(cand).match(/ (?:نشر|انتشارات) (.+)$/)?.[1];
+    if (book?.matched && publisherAlias && candidatePublisher &&
+      U.normalize(publisherAlias).replace(/^(?:نشر|انتشارات) /, '') !== candidatePublisher)
+      return { ok: false, score: 0, level: 'low', flags: ['book-mismatch'], reasons: ['ناشر کتاب متفاوت است'] };
+    const inferredBrands = [...(Array.isArray(brandAliases) ? brandAliases : [brandAliases]), ...brandFamilies(src)];
+    // A missing publisher in a title is unverified. An explicitly different publisher is rejected above.
+    const brandConflict = book?.matched
+      ? brandMismatch(inferredBrands.filter(x => !/^(?:نشر|انتشارات) /.test(U.normalize(x))), cand, strict)
+      : brandMismatch(inferredBrands, cand, strict);
     if (brandConflict) return brandConflict;
     const mismatch = () => {
       if (codes.length && (strict ? missing.length > 0 : found.length === 0))
@@ -314,7 +377,7 @@ const Match = (() => {
       return { ok: false, score: 0, level: 'low', flags: ['spec-unverified'], reasons: ['مشخصهٔ ' + missingIdentitySpecs.map(unit => SPEC_LABELS[unit] || unit).join('، ') + ' در نتیجه مشخص نیست'] };
     if (variantCheck.status === 'mismatch')
       return { ok: false, score: 0, level: 'low', reasons: ['رنگ نتیجه با رنگ انتخاب‌شدهٔ صفحه متفاوت است'], flags: ['variant-mismatch'] };
-    if (!(strict ? cov >= 0.5 : base)) return { ok: false, score: cov * 0.4, level: 'low', reasons: ['عدم تطبیق پایه (نام/توکن‌ها)'], flags: ['base-mismatch'] };
+    if (!(strict ? cov >= 0.5 || book?.matched : base)) return { ok: false, score: cov * 0.4, level: 'low', reasons: ['عدم تطبیق پایه (نام/توکن‌ها)'], flags: ['base-mismatch'] };
     if (conflict) return conflict;
     const sharedBrand = brandFamilies(src).some(id => brandFamilies(cand).includes(id));
     if (strict && codes.some(code => /^\d{3}$|^[a-z]\d{2}$/i.test(code)) && cov < (sharedBrand ? 0.65 : 0.8))
@@ -326,7 +389,7 @@ const Match = (() => {
     // sunflower seeds scoring 0.56) showed this matters, so no-code matches need a much higher bar to be accepted.
     if (!codes.length) {
       flags.push('no-model-code');
-      if (cov < 0.9 || precision < 0.85) return { ok: false, score: titleFit * 0.4, level: 'low', reasons: ['بدون کد مدل/ظرفیت، شباهت دوطرفهٔ عنوان برای نمایش قیمت کافی نیست'], flags: ['no-model-code', 'low-coverage'] };
+      if (!book?.matched && (cov < 0.9 || precision < 0.85)) return { ok: false, score: titleFit * 0.4, level: 'low', reasons: ['بدون کد مدل/ظرفیت، شباهت دوطرفهٔ عنوان برای نمایش قیمت کافی نیست'], flags: ['no-model-code', 'low-coverage'] };
       reasons.push('کد مدل لاتین برای تأیید وجود ندارد؛ فقط بر اساس پوشش کلمات نام (' + Math.round(cov * 100) + '٪) پذیرفته شد');
     }
     if (variantCheck.status === 'unknown') {
@@ -334,7 +397,7 @@ const Match = (() => {
       reasons.push('رنگ انتخاب‌شدهٔ صفحه در عنوان نتیجه مشخص نشده است');
     }
     // A title-only match is useful but cannot carry the same evidence as an explicit model code.
-    let score = codes.length ? 0.45 * titleFit + 0.55 * model : Math.min(0.72, titleFit * 0.72);
+    let score = codes.length ? 0.45 * titleFit + 0.55 * model : book?.matched ? 0.72 : Math.min(0.72, titleFit * 0.72);
     if (codes.length && cov < 0.75) { flags.push('low-coverage'); reasons.push('پوشش کلمات نام ' + Math.round(cov * 100) + '٪'); }
     const level = score >= 0.9 ? 'high' : score >= 0.65 ? 'medium' : 'low';
     if (level === 'low') flags.push('suspicious');

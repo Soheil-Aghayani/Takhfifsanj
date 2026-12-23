@@ -307,10 +307,20 @@ const App = (() => {
     emit();
     await Promise.all(Object.keys(reg).filter(id => reg[id].implemented && cfg[id]).map(async id => {
       try {
-        const r = await reg[id].fetch(p, { ...opts, query: freeSearch ? searchQuery : opts.query, freeSearch });
+        const isCurrent = () => generation === state.compareGeneration;
+        const onProgress = (label, offers) => {
+          if (!isCurrent()) return;
+          state.sources[id].progress = label;
+          if (offers) {
+            state.sources[id].count = offers.length;
+            state.offers = state.offers.filter(o => o.sourceId !== id).concat(offers);
+          }
+          emit();
+        };
+        const r = await reg[id].fetch(p, { ...opts, onProgress, isCurrent, query: freeSearch ? searchQuery : opts.query, freeSearch });
         if (generation !== state.compareGeneration) return;
-        state.sources[id] = { status: r.status === 'no-match' && r.rejected === 0 && !r.nearMiss?.length ? 'empty' : r.status, count: r.offers.length, note: r.note || '', error: r.error || '', nearMiss: r.nearMiss || [], candidates: r.candidates || [], chosenKey: r.chosenKey || '', query: r.query || '', tried: r.tried || [], ts: Date.now() };
-        state.offers.push(...r.offers);
+        state.sources[id] = { status: r.status === 'no-match' && r.rejected === 0 && !r.nearMiss?.length ? 'empty' : r.status, count: r.offers.length, note: r.note || '', error: r.error || '', nearMiss: r.nearMiss || [], candidates: r.candidates || [], chosenKey: r.chosenKey || '', query: r.query || '', productUrl: r.productUrl || '', tried: r.tried || [], ts: Date.now() };
+        state.offers = state.offers.filter(o => o.sourceId !== id).concat(r.offers);
       } catch (e) { if (generation !== state.compareGeneration) return; state.sources[id] = { status: 'error', count: 0, error: e.message, ts: Date.now() }; Log.error(id, e.message); }
       emit();
     }));
@@ -359,7 +369,7 @@ const App = (() => {
       const r = await Sources.torob.fetch(p, { query: st.query, pickKey: key });
       if (generation !== state.compareGeneration) { finishInvalidatedCompare(generation); return; }
       state.offers = state.offers.filter(o => o.sourceId !== 'torob').concat(r.offers);
-      state.sources.torob = { ...st, status: r.status, count: r.offers.length, note: r.note, candidates: r.candidates, chosenKey: r.chosenKey || key, ts: Date.now(), error: '' };
+      state.sources.torob = { ...st, status: r.status, count: r.offers.length, note: r.note, candidates: r.candidates, chosenKey: r.chosenKey || key, productUrl: r.productUrl || '', ts: Date.now(), error: '' };
     } catch (e) {
       if (generation !== state.compareGeneration) { finishInvalidatedCompare(generation); return; }
       state.sources.torob = { ...st, status: 'error', error: e.message }; Log.error('torob', e.message);

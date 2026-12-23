@@ -90,7 +90,9 @@ test('manifests: valid JSON, matching version/name, source host permissions are 
     const m = JSON.parse(read(f)); assert.equal(m.manifest_version, 3); assert.equal(m.name, 'تخفیف‌سنج');
     assert.ok(/^\d+\.\d+\.\d+$/.test(m.version));
     assert.equal(m.version, packageVersion);
-    assert.deepEqual(m.host_permissions.sort(), ['https://api.digikala.com/*', 'https://api.torob.com/*', 'https://torob.com/*', 'https://www.digikala.com/*', 'https://emalls.ir/*', 'https://services.basalam.com/*', 'https://basalam.com/*', 'https://apix.snappshop.ir/*', 'https://qcommercegw.tapsi.shop/*'].sort());
+    const hosts = ['https://api.digikala.com/*', 'https://api.torob.com/*', 'https://torob.com/*', 'https://www.digikala.com/*', 'https://emalls.ir/*', 'https://services.basalam.com/*', 'https://basalam.com/*', 'https://apix.snappshop.ir/*', 'https://qcommercegw.tapsi.shop/*'];
+    if (f === 'manifest.chrome.json') hosts.push('http://127.0.0.1/*');
+    assert.deepEqual(m.host_permissions.sort(), hosts.sort());
     assert.ok(!m.host_permissions.includes('<all_urls>') && !m.host_permissions.includes('*://*/*'));
     assert.ok(m.permissions.includes('storage') && m.permissions.includes('alarms') && m.permissions.includes('notifications'));
   }

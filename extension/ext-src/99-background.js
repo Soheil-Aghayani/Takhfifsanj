@@ -6,13 +6,13 @@ function normalizedProductLink(raw) {
     const url = new URL(String(raw || '').trim()), host = url.hostname.toLowerCase().replace(/^www\./, '');
     if (url.protocol !== 'https:' || !PRODUCT_PAGE_HOSTS.includes(host)) return null;
     const path = decodeURIComponent(url.pathname).toLowerCase();
-    const routeAllowed = host === 'digikala.com' ? /\/product\/dkp-\d+/i.test(path)
+    const routeAllowed = host === 'digikala.com' ? !!Extract.digikalaRouteId(path, url.search)
       : host === 'torob.com' ? /^\/p\//i.test(path)
       : host === 'basalam.com' ? /^\/[^/]+\/product\/\d+/i.test(path)
       : host === 'snappshop.ir' ? /^\/product\//i.test(path)
       : /(?:^|\/)(?:product|products)(?:\/|[-_\d])/i.test(path);
     if (!routeAllowed) return null;
-    for (const key of [...url.searchParams.keys()]) if (!/^(?:variant_id|attribute_pa_[a-z0-9_-]+|color|size|sku)$/i.test(key)) url.searchParams.delete(key);
+    for (const key of [...url.searchParams.keys()]) if (!/^(?:product_id|dkPid|variant_id|attribute_pa_[a-z0-9_-]+|color|size|sku)$/i.test(key)) url.searchParams.delete(key);
     url.hash = '';
     return url;
   } catch { return null; }
@@ -50,6 +50,17 @@ async function readLinkedProduct(rawUrl) {
 }
 Ext.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!msg || !msg.type) return;
+  if (msg.type === 'desktop:product' && sender.tab?.active && sender.frameId === 0) {
+    const url = normalizedProductLink(sender.url);
+    if (!url || !msg.product?.title) return;
+    const { title, price, color, id, variantId, image } = msg.product;
+    Ext.storage.get('ghafel:torob-cooldown').then(store => fetch('http://127.0.0.1:39176/product', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title, price, color, id, variantId, image, cooldown: store['ghafel:torob-cooldown'], url: url.href, host: url.hostname }),
+      credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(2000)
+    })).then(r => sendResponse({status:r.status})).catch(() => sendResponse({status:0}));
+    return true;
+  }
   if (msg.type === 'ghafel:open-offer-link') { ExtensionTabRoutingBG.openOfferLink(msg.url).then(sendResponse).catch(error => sendResponse({ error: error.message })); return true; }
   if (msg.type === 'ghafel:get-panel-suppression') { ExtensionTabRoutingBG.isSuppressed(sender?.tab?.id).then(suppressed => sendResponse({ suppressed })).catch(error => sendResponse({ suppressed: false, error: error.message })); return true; }
   if (msg.type === 'ghafel:list-open-products') { listOpenProducts().then(sendResponse).catch(error => sendResponse({ error: error.message })); return true; }
